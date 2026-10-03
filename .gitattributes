@@ -1,0 +1,4 @@
+# Normalize line endings: LF in the index and in the working tree.
+# Without this, any Windows tool that rewrites a file with CRLF makes every
+# tracked file show up as modified even though no content changed.
+* text=auto eol=lf
