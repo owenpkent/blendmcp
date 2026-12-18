@@ -153,7 +153,7 @@ export BLENDER_PORT=9876
 
 [Watch the setup instruction video](https://www.youtube.com/watch?v=neoK_WMq92g) (Assuming you have already installed uv)
 
-Go to Claude > Settings > Developer > Edit Config > claude_desktop_config.json to include the following:
+Go to Claude > Settings > Developer > Edit Config > claude_desktop_config.json to include the following (also in [examples/claude_desktop_config.json](examples/claude_desktop_config.json)):
 
 ```json
 {
@@ -291,14 +291,28 @@ Hyper3D's free trial key allows you to generate a limited number of models per d
 
 ## Troubleshooting
 
-- **Start here**: ask Claude to run `get_blender_status`. It reports whether the server can reach Blender, which integrations are enabled, and whether the addon is out of date (with a fix).
-- **Connection issues**: Make sure the Blender addon server is running (you clicked "Connect to Claude" in the BlendMCP sidebar) and the MCP server is configured on Claude. Do not run the `uvx` command yourself in a terminal; the MCP client launches it. Sometimes the first command won't go through but it starts working after that.
-- **Addon out of date**: After upgrading the server, run `blendmcp install-addon` and restart Blender. Newer tools require the matching addon version.
-- **Blender 5.x texture errors**: `Node type ShaderNodeSeparateRGB undefined` or a missing `Fac` socket indicates an older add-on. Follow the [upgrade steps](#installing-a-new-version-existing-users), including reinstalling the bundled add-on, then restart Blender.
-- **`No module named 'mcp.server.fastmcp'`**: Upgrade BlendMCP to 1.4.4 or newer using the steps above and restart the MCP client. Version 1.4.4 constrains `mcp` to `>=1.3.0,<2`; an older cached BlendMCP installation may resolve an incompatible MCP version.
-- **Timeout errors**: Try simplifying your requests or breaking them into smaller steps.
-- **Poly Haven integration**: Claude is sometimes erratic with its behaviour.
-- **Still stuck?**: Restart both Claude and the Blender server.
+Start by asking Claude to run `get_blender_status`. It reports whether the server can reach Blender, which integrations are enabled, and whether the add-on is out of date (with a fix). The usual causes of a failed connection:
+
+- The add-on is not enabled in Blender, or you have not clicked **Connect to Claude** in the BlendMCP sidebar tab.
+- The add-on is older than the server: run `blendmcp install-addon` and restart Blender.
+- Another MCP client is already connected, or the sidebar port does not match `BLENDER_PORT`.
+
+The full checklist, with fixes for Blender 5.x texture errors, `No module named 'mcp.server.fastmcp'`, timeouts, and each integration, is in [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## Documentation
+
+| Doc | What it covers |
+|---|---|
+| [docs/tools.md](docs/tools.md) | Reference for every tool and the prompt: parameters, return shapes, notes |
+| [docs/architecture.md](docs/architecture.md) | How the server, the socket protocol, and the add-on's main-thread scheduling fit together, and how to add a tool |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Connection problems, an out-of-date add-on, and per-integration errors |
+| [docs/fuzzing.md](docs/fuzzing.md) | The fuzz harness: what it covers, how to run it, what it found |
+| [docs/releasing.md](docs/releasing.md) | The maintainer release process |
+| [docs/claude-integration-improvements.md](docs/claude-integration-improvements.md) | Design notes behind this fork's changes |
+| [examples/claude_desktop_config.json](examples/claude_desktop_config.json) | Minimal MCP client config |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+| [SECURITY.md](SECURITY.md) | Threat model and how to report a vulnerability |
+| [CHANGELOG.md](CHANGELOG.md) | Per-version history |
 
 
 ## Technical Details
@@ -320,21 +334,22 @@ The system uses a simple JSON-based protocol over TCP sockets:
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; it covers setup, the checks to run, and the manual Blender smoke test expected for add-on changes. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ### Development
+
+```bash
+git clone https://github.com/owenpkent/blendmcp
+cd blendmcp
+uv sync --group dev
+uv run ruff check .
+uv run pytest -q
+```
 
 Tests live in `tests/` and run outside Blender. Because `addon.py` imports `bpy`
 (only available inside Blender), `tests/conftest.py` installs lightweight
 stand-ins for `bpy`, `mathutils`, and `requests` so addon code can be imported
 and exercised without a Blender process.
-
-Install the dev dependencies and run the suite with [uv](https://docs.astral.sh/uv/):
-
-```bash
-uv sync --group dev
-uv run pytest
-```
 
 The tests cover the Sketchfab size-normalization geometry helpers in the addon;
 the server helpers and tools (color normalization, environment config, the
@@ -348,7 +363,8 @@ routing, dedicated roughness/metallic maps, separate AO, and ARM without color.
 The MCP dependency test parses version constraints so an accidental `<20` bound
 cannot pass as `<2`.
 
-Release 1.4.4 has 99 passing tests, with CI running Python 3.10, 3.11, and 3.12.
+CI runs ruff and the tests on Ubuntu and Windows with Python 3.10 and 3.13, and
+runs the suite once more against the oldest `mcp` version the package allows.
 These fakes cover graph construction; Blender API compatibility and rendered
 appearance still require checks in Blender.
 

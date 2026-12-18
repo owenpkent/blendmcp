@@ -1,0 +1,47 @@
+name: Bug report
+description: Something broke
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you ask for, what did you expect, what did you get? Paste the tool error if there was one. For a failed `execute_blender_code` call, the full traceback is the most useful part.
+    validations:
+      required: true
+  - type: textarea
+    id: blender-status
+    attributes:
+      label: Output of get_blender_status
+      description: Ask Claude to run get_blender_status. It reports the server and add-on versions and which integrations are enabled.
+      render: json
+  - type: input
+    id: blender-version
+    attributes:
+      label: Blender version
+      placeholder: "4.5.9 LTS (Steam)"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS of the machine running Blender and the server
+      placeholder: "Windows 11 (both on same machine)"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and how the server is launched
+      placeholder: "Claude Desktop, uvx blendmcp"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before filing
+      options:
+        - label: I checked docs/troubleshooting.md
+          required: true
+        - label: I searched existing issues
+          required: true
