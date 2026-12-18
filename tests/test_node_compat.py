@@ -208,10 +208,10 @@ def test_set_texture_material_graph(monkeypatch, node_api, maps):
 
 
 @MAP_SETS
-def test_downloaded_texture_material_graph(monkeypatch, node_api, maps):
+def test_downloaded_texture_material_graph(monkeypatch, tmp_path, node_api, maps):
     """The material built at download time is wired like the one set_texture builds."""
     nodes, factor_name = node_api
-    result, material = download_texture(monkeypatch, nodes, maps)
+    result, material = download_texture(monkeypatch, tmp_path, nodes, maps)
     assert result['material'] == 'stone' and result['maps'] == maps
     assert material.use_nodes is True
     assert_graph(nodes, factor_name, maps)
@@ -219,18 +219,46 @@ def test_downloaded_texture_material_graph(monkeypatch, node_api, maps):
 
 @pytest.mark.parametrize(('missing', 'used'), [('nor_gl', 'nor_dx'), ('nor_dx', 'nor_gl')])
 def test_one_normal_map_failing_to_download_leaves_the_other(
-    monkeypatch, node_api, missing, used
+    monkeypatch, tmp_path, node_api, missing, used
 ):
     nodes, factor_name = node_api
     maps = ['Diffuse', 'nor_dx', 'nor_gl', 'arm']
-    result, _ = download_texture(monkeypatch, nodes, maps, missing=missing)
+    result, _ = download_texture(monkeypatch, tmp_path, nodes, maps, missing=missing)
     got = [m for m in maps if m != missing]
     assert used in got and result['maps'] == got
     assert_graph(nodes, factor_name, got)
 
 
-def download_texture(monkeypatch, nodes, maps, missing=None):
-    """Run download_polyhaven_asset for `maps`; the `missing` one answers 404."""
+def test_a_texture_blender_cannot_load_leaves_no_temporary_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(addon.tempfile, 'tempdir', str(tmp_path))
+    listing = {'Diffuse': {'1k': {'jpg': {'url': 'https://dl.example/Diffuse.jpg'}}}}
+    monkeypatch.setattr(addon, 'requests', SimpleNamespace(
+        get=lambda url, **kwargs: SimpleNamespace(status_code=200, json=lambda: listing),
+    ))
+    monkeypatch.setattr(addon, '_https_get', lambda url, **kwargs: SimpleNamespace(
+        status_code=200, content=b'not an image',
+    ))
+    monkeypatch.setattr(addon.bpy, 'data', SimpleNamespace(
+        images=SimpleNamespace(load=Mock(side_effect=RuntimeError('cannot read image'))),
+    ))
+    result = addon.BlendMCPServer().download_polyhaven_asset('stone', 'textures', '1k', 'jpg')
+    assert 'cannot read image' in result['error']
+    assert list(tmp_path.iterdir()) == []
+
+
+def download_texture(monkeypatch, tmp_path, nodes, maps, missing=None):
+    """Run download_polyhaven_asset for `maps`; the `missing` one answers 404.
+
+    Checks that Blender is given complete files and that none are left behind."""
+    monkeypatch.setattr(addon.tempfile, 'tempdir', str(tmp_path))
+
+    def load(path):
+        assert Path(path).parent == tmp_path
+        assert Path(path).read_bytes() == b'image'
+        return SimpleNamespace(
+            name=path, pack=Mock(), colorspace_settings=SimpleNamespace(name='sRGB'),
+        )
+
     for leftover in ('ShaderNodeBsdfPrincipled', 'ShaderNodeOutputMaterial'):
         nodes.new(leftover)  # a new material comes with these two
     material = SimpleNamespace(
@@ -238,9 +266,7 @@ def download_texture(monkeypatch, nodes, maps, missing=None):
         node_tree=SimpleNamespace(nodes=nodes, links=FakeLinks()),
     )
     monkeypatch.setattr(addon.bpy, 'data', SimpleNamespace(
-        images=SimpleNamespace(load=lambda path: SimpleNamespace(
-            name=path, pack=Mock(), colorspace_settings=SimpleNamespace(name='sRGB'),
-        )),
+        images=SimpleNamespace(load=load),
         materials=SimpleNamespace(new=lambda name: material),
     ))
     listing = {m: {'1k': {'jpg': {'url': f'https://dl.example/{m}.jpg'}}} for m in maps}
@@ -254,6 +280,7 @@ def download_texture(monkeypatch, nodes, maps, missing=None):
     result = addon.BlendMCPServer().download_polyhaven_asset('stone', 'textures', '1k', 'jpg')
 
     assert result.get('success') is True, result
+    assert list(tmp_path.iterdir()) == []
     return result, material
 
 

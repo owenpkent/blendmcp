@@ -1136,44 +1136,46 @@ class BlendMCPServer:
                                     print(f"Skipped the {map_type} map: {e}")
                                     continue
 
+                                if response.status_code != 200:
+                                    print(f"Skipped the {map_type} map: HTTP {response.status_code}")
+                                    continue
+
                                 # Use NamedTemporaryFile like we do for HDRIs. file_format is
                                 # a key of the vendor's reply (checked above), so it is a file
-                                # extension and never a path.
+                                # extension and never a path. It is closed before Blender
+                                # reads it: Windows does not delete a file that is open.
                                 with tempfile.NamedTemporaryFile(suffix=f".{file_format}", delete=False) as tmp_file:
-                                    if response.status_code == 200:
-                                        tmp_file.write(response.content)
-                                        tmp_path = tmp_file.name
+                                    tmp_path = tmp_file.name
+                                    tmp_file.write(response.content)
+                                try:
+                                    # Load image from temporary file
+                                    image = bpy.data.images.load(tmp_path)
+                                    image.name = f"{asset_id}_{map_type}.{file_format}"
 
-                                        # Load image from temporary file
-                                        image = bpy.data.images.load(tmp_path)
-                                        image.name = f"{asset_id}_{map_type}.{file_format}"
+                                    # Pack the image into .blend file
+                                    image.pack()
 
-                                        # Pack the image into .blend file
-                                        image.pack()
-
-                                        # Set color space based on map type.
-                                        # Poly Haven's file keys are capitalized
-                                        # ('Diffuse', 'AO', 'Rough'), so compare
-                                        # case-insensitively or the base color
-                                        # map is loaded as Non-Color.
-                                        if map_type.lower() in ['color', 'diffuse', 'albedo']:
-                                            try:
-                                                image.colorspace_settings.name = 'sRGB'
-                                            except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                                                pass
-                                        else:
-                                            try:
-                                                image.colorspace_settings.name = 'Non-Color'
-                                            except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                                                pass
-
-                                        downloaded_maps[map_type] = image
-
-                                        # Clean up temporary file
+                                    # Set color space based on map type.
+                                    # Poly Haven's file keys are capitalized
+                                    # ('Diffuse', 'AO', 'Rough'), so compare
+                                    # case-insensitively or the base color
+                                    # map is loaded as Non-Color.
+                                    if map_type.lower() in ['color', 'diffuse', 'albedo']:
                                         try:
-                                            os.unlink(tmp_path)
+                                            image.colorspace_settings.name = 'sRGB'
                                         except:  # noqa: E722 (best-effort cleanup; must swallow everything)
                                             pass
+                                    else:
+                                        try:
+                                            image.colorspace_settings.name = 'Non-Color'
+                                        except:  # noqa: E722 (best-effort cleanup; must swallow everything)
+                                            pass
+                                finally:
+                                    # The image is packed, so the file is no longer needed
+                                    with suppress(OSError):
+                                        os.unlink(tmp_path)
+
+                                downloaded_maps[map_type] = image
 
                     if not downloaded_maps:
                         return {"error": "No texture maps found for the requested resolution and format"}
