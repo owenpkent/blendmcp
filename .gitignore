@@ -13,7 +13,20 @@ wheels/
 .DS_Store
 
 # Local config secrets
-src/mcpblender/config.py
+src/blendmcp/config.py
 
 # crash artifacts
 *.stackdump
+
+# Tool caches and editor folders
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+.idea/
+.vscode/
+
+# Fuzz harness (see docs/fuzzing.md)
+fuzz/.corpus/
+fuzz/.seeds/
+fuzz/crashes/
+fuzz/coverage-report/

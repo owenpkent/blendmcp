@@ -1,18 +1,19 @@
 # blendmcp_server.py
-from mcp.server.fastmcp import FastMCP, Context, Image
-import socket
+import base64
 import json
-import asyncio
 import logging
+import os
+import socket
 import tempfile
 import time
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Dict, Any, List
-import os
+from dataclasses import dataclass
 from pathlib import Path
-import base64
+from typing import Any
 from urllib.parse import urlparse
+
+from mcp.server.fastmcp import Context, FastMCP, Image
 
 # Configure logging
 logging.basicConfig(level=logging.INFO,
@@ -50,16 +51,16 @@ class BlenderConnection:
     host: str
     port: int
     sock: socket.socket = None  # Changed from 'socket' to 'sock' to avoid naming conflict
-    
+
     def connect(self, timeout: float = 5.0) -> bool:
         """Connect to the Blender addon socket server
-        
+
         Args:
             timeout: Connection timeout in seconds (default: 5.0)
         """
         if self.sock:
             return True
-            
+
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.sock.settimeout(timeout)  # Set connection timeout
@@ -67,7 +68,7 @@ class BlenderConnection:
             self.sock.settimeout(None)  # Reset to blocking mode after connection
             logger.info(f"Connected to Blender at {self.host}:{self.port}")
             return True
-        except socket.timeout:
+        except TimeoutError:
             logger.error(f"Connection to Blender timed out after {timeout}s")
             self.sock = None
             return False
@@ -75,7 +76,7 @@ class BlenderConnection:
             logger.error(f"Failed to connect to Blender: {str(e)}")
             self.sock = None
             return False
-    
+
     def disconnect(self):
         """Disconnect from the Blender addon"""
         if self.sock:
@@ -91,7 +92,7 @@ class BlenderConnection:
         chunks = []
         # Use a consistent timeout value that matches the addon's timeout
         sock.settimeout(180.0)  # Match the addon's timeout
-        
+
         try:
             while True:
                 try:
@@ -101,9 +102,9 @@ class BlenderConnection:
                         if not chunks:  # If we haven't received anything yet, this is an error
                             raise Exception("Connection closed before receiving any data")
                         break
-                    
+
                     chunks.append(chunk)
-                    
+
                     # Check if we've received a complete JSON object
                     try:
                         data = b''.join(chunks)
@@ -111,22 +112,23 @@ class BlenderConnection:
                         # If we get here, it parsed successfully
                         logger.info(f"Received complete response ({len(data)} bytes)")
                         return data
-                    except json.JSONDecodeError:
-                        # Incomplete JSON, continue receiving
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        # Incomplete JSON, or a multi-byte character cut in two
+                        # by the chunk boundary: continue receiving
                         continue
-                except socket.timeout:
+                except TimeoutError:
                     # If we hit a timeout during receiving, break the loop and try to use what we have
                     logger.warning("Socket timeout during chunked receive")
                     break
                 except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
                     logger.error(f"Socket connection error during receive: {str(e)}")
                     raise  # Re-raise to be handled by the caller
-        except socket.timeout:
+        except TimeoutError:
             logger.warning("Socket timeout during chunked receive")
         except Exception as e:
             logger.error(f"Error during receive: {str(e)}")
             raise
-            
+
         # If we get here, we either timed out or broke out of the loop
         # Try to use what we have
         if chunks:
@@ -138,12 +140,12 @@ class BlenderConnection:
                 return data
             except json.JSONDecodeError:
                 # If we can't parse it, it's incomplete
-                raise Exception("Incomplete JSON response received")
+                raise Exception("Incomplete JSON response received") from None
         else:
             raise Exception("No data received")
 
-    def send_command(self, command_type: str, params: Dict[str, Any] = None,
-                     allow_retry: bool = True) -> Dict[str, Any]:
+    def send_command(self, command_type: str, params: dict[str, Any] = None,
+                     allow_retry: bool = True) -> dict[str, Any]:
         """Send a command to Blender and return the response.
 
         On a connection-level failure (socket dead, e.g. Blender was restarted)
@@ -161,32 +163,32 @@ class BlenderConnection:
         try:
             # Log the command being sent
             logger.info(f"Sending command: {command_type} with params: {params}")
-            
+
             # Send the command
             self.sock.sendall(json.dumps(command).encode('utf-8'))
-            logger.info(f"Command sent, waiting for response...")
-            
+            logger.info("Command sent, waiting for response...")
+
             # Set a timeout for receiving - use the same timeout as in receive_full_response
             self.sock.settimeout(180.0)  # Match the addon's timeout
-            
+
             # Receive the response using the improved receive_full_response method
             response_data = self.receive_full_response(self.sock)
             logger.info(f"Received {len(response_data)} bytes of data")
-            
+
             response = json.loads(response_data.decode('utf-8'))
             logger.info(f"Response parsed, status: {response.get('status', 'unknown')}")
-            
+
             if response.get("status") == "error":
                 logger.error(f"Blender error: {response.get('message')}")
                 raise Exception(response.get("message", "Unknown error from Blender"))
-            
+
             return response.get("result", {})
-        except socket.timeout:
+        except TimeoutError:
             logger.error("Socket timeout while waiting for response from Blender")
             # Don't try to reconnect here - let the get_blender_connection handle reconnection
             # Just invalidate the current socket so it will be recreated next time
             self.sock = None
-            raise Exception("Timeout waiting for Blender response - try simplifying your request")
+            raise Exception("Timeout waiting for Blender response - try simplifying your request") from None
         except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
             logger.error(f"Socket connection error: {str(e)}")
             self.sock = None
@@ -195,21 +197,21 @@ class BlenderConnection:
             if allow_retry and self.connect():
                 logger.info("Reconnected to Blender, retrying command once")
                 return self.send_command(command_type, params, allow_retry=False)
-            raise Exception(f"Connection to Blender lost: {str(e)}")
+            raise Exception(f"Connection to Blender lost: {str(e)}") from e
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON response from Blender: {str(e)}")
             # Try to log what was received
             if 'response_data' in locals() and response_data:
                 logger.error(f"Raw response (first 200 bytes): {response_data[:200]}")
-            raise Exception(f"Invalid response from Blender: {str(e)}")
+            raise Exception(f"Invalid response from Blender: {str(e)}") from e
         except Exception as e:
             logger.error(f"Error communicating with Blender: {str(e)}")
             # Don't try to reconnect here - let the get_blender_connection handle reconnection
             self.sock = None
-            raise Exception(f"Communication error with Blender: {str(e)}")
+            raise Exception(f"Communication error with Blender: {str(e)}") from e
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP) -> AsyncIterator[Dict[str, Any]]:
+async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     """Manage server startup and shutdown lifecycle"""
     # We don't need to create a connection here since we're using the global connection
     # for resources and tools
@@ -248,7 +250,7 @@ _polyhaven_enabled = False  # Add this global variable
 def get_blender_connection():
     """Get or create a persistent Blender connection"""
     global _blender_connection, _polyhaven_enabled  # Add _polyhaven_enabled to globals
-    
+
     # If we have an existing connection, check if it's still valid
     if _blender_connection is not None:
         try:
@@ -262,10 +264,10 @@ def get_blender_connection():
             logger.warning(f"Existing connection is no longer valid: {str(e)}")
             try:
                 _blender_connection.disconnect()
-            except:
+            except:  # noqa: E722 (best-effort cleanup; must swallow everything)
                 pass
             _blender_connection = None
-    
+
     # Create a new connection if needed
     if _blender_connection is None:
         config = BlendMCPConfig.from_env()
@@ -275,7 +277,7 @@ def get_blender_connection():
             _blender_connection = None
             raise Exception("Could not connect to Blender. Make sure the Blender addon is running.")
         logger.info("Created new persistent connection to Blender")
-    
+
     return _blender_connection
 
 
@@ -302,9 +304,11 @@ def _addon_staleness(server_version: str, addon_version):
     try:
         server = tuple(int(p) for p in str(server_version).split("."))
         addon = tuple(int(p) for p in addon_version)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None  # cannot compare (e.g. a source checkout with no version)
-    if addon < server:
+    # 1.4 and 1.4.0 are the same version: pad the shorter one before comparing.
+    width = max(len(server), len(addon))
+    if addon + (0,) * (width - len(addon)) < server + (0,) * (width - len(server)):
         return (
             f"The Blender addon is v{'.'.join(map(str, addon))} but the server is "
             f"v{'.'.join(map(str, server))}. {update}"
@@ -389,14 +393,14 @@ def get_scene_info(ctx: Context) -> str:
 def get_object_info(ctx: Context, object_name: str) -> str:
     """
     Get detailed information about a specific object in the Blender scene.
-    
+
     Parameters:
     - object_name: The name of the object to get information about
     """
     try:
         blender = get_blender_connection()
         result = blender.send_command("get_object_info", {"name": object_name})
-        
+
         # Just return the JSON representation of what Blender sent us
         return json.dumps(result, indent=2)
     except Exception as e:
@@ -465,7 +469,7 @@ def get_viewport_screenshot(ctx: Context, max_size: int = 800) -> Image:
         return _capture_viewport_image(blender, max_size=max_size)
     except Exception as e:
         logger.error(f"Error capturing screenshot: {str(e)}")
-        raise Exception(f"Screenshot failed: {str(e)}")
+        raise Exception(f"Screenshot failed: {str(e)}") from e
 
 
 @mcp.tool()
@@ -529,8 +533,12 @@ def _normalize_rgba(color):
         return None
     if not isinstance(color, (list, tuple)) or len(color) not in (3, 4):
         raise ValueError("color must be a list of 3 (RGB) or 4 (RGBA) values in 0..1")
-    rgba = [float(c) for c in color]
-    if any(c < 0.0 or c > 1.0 for c in rgba):
+    try:
+        rgba = [float(c) for c in color]
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("color components must be numbers between 0 and 1") from None
+    # Written so that NaN, which compares false both ways, is refused too.
+    if not all(0.0 <= c <= 1.0 for c in rgba):
         raise ValueError("color components must be between 0 and 1")
     while len(rgba) < 4:
         rgba.append(1.0)
@@ -741,7 +749,7 @@ def batch_edit(ctx: Context, operations: list[dict]) -> str:
 def get_polyhaven_categories(ctx: Context, asset_type: str = "hdris") -> str:
     """
     Get a list of categories for a specific asset type on Polyhaven.
-    
+
     Parameters:
     - asset_type: The type of asset to get categories for (hdris, textures, models, all)
     """
@@ -750,20 +758,20 @@ def get_polyhaven_categories(ctx: Context, asset_type: str = "hdris") -> str:
         if not _polyhaven_enabled:
             return "PolyHaven integration is disabled. Select it in the sidebar in BlendMCP, then run it again."
         result = blender.send_command("get_polyhaven_categories", {"asset_type": asset_type})
-        
+
         if "error" in result:
             return f"Error: {result['error']}"
-        
+
         # Format the categories in a more readable way
         categories = result["categories"]
         formatted_output = f"Categories for {asset_type}:\n\n"
-        
+
         # Sort categories by count (descending)
         sorted_categories = sorted(categories.items(), key=lambda x: x[1], reverse=True)
-        
+
         for category, count in sorted_categories:
             formatted_output += f"- {category}: {count} assets\n"
-        
+
         return formatted_output
     except Exception as e:
         logger.error(f"Error getting Polyhaven categories: {str(e)}")
@@ -777,11 +785,11 @@ def search_polyhaven_assets(
 ) -> str:
     """
     Search for assets on Polyhaven with optional filtering.
-    
+
     Parameters:
     - asset_type: Type of assets to search for (hdris, textures, models, all)
     - categories: Optional comma-separated list of categories to filter by
-    
+
     Returns a list of matching assets with basic information.
     """
     try:
@@ -790,29 +798,29 @@ def search_polyhaven_assets(
             "asset_type": asset_type,
             "categories": categories
         })
-        
+
         if "error" in result:
             return f"Error: {result['error']}"
-        
+
         # Format the assets in a more readable way
         assets = result["assets"]
         total_count = result["total_count"]
         returned_count = result["returned_count"]
-        
+
         formatted_output = f"Found {total_count} assets"
         if categories:
             formatted_output += f" in categories: {categories}"
         formatted_output += f"\nShowing {returned_count} assets:\n\n"
-        
+
         # Sort assets by download count (popularity)
         sorted_assets = sorted(assets.items(), key=lambda x: x[1].get("download_count", 0), reverse=True)
-        
+
         for asset_id, asset_data in sorted_assets:
             formatted_output += f"- {asset_data.get('name', asset_id)} (ID: {asset_id})\n"
             formatted_output += f"  Type: {['HDRI', 'Texture', 'Model'][asset_data.get('type', 0)]}\n"
             formatted_output += f"  Categories: {', '.join(asset_data.get('categories', []))}\n"
             formatted_output += f"  Downloads: {asset_data.get('download_count', 'Unknown')}\n\n"
-        
+
         return formatted_output
     except Exception as e:
         logger.error(f"Error searching Polyhaven assets: {str(e)}")
@@ -828,13 +836,13 @@ def download_polyhaven_asset(
 ) -> str:
     """
     Download and import a Polyhaven asset into Blender.
-    
+
     Parameters:
     - asset_id: The ID of the asset to download
     - asset_type: The type of asset (hdris, textures, models)
     - resolution: The resolution to download (e.g., 1k, 2k, 4k)
     - file_format: Optional file format (e.g., hdr, exr for HDRIs; jpg, png for textures; gltf, fbx for models)
-    
+
     Returns a message indicating success or failure.
     """
     try:
@@ -845,13 +853,13 @@ def download_polyhaven_asset(
             "resolution": resolution,
             "file_format": file_format
         })
-        
+
         if "error" in result:
             return f"Error: {result['error']}"
-        
+
         if result.get("success"):
             message = result.get("message", "Asset downloaded and imported successfully")
-            
+
             # Add additional information based on asset type
             if asset_type == "hdris":
                 return f"{message}. The HDRI has been set as the world environment."
@@ -877,11 +885,11 @@ def set_texture(
 ) -> str:
     """
     Apply a previously downloaded Polyhaven texture to an object.
-    
+
     Parameters:
     - object_name: Name of the object to apply the texture to
     - texture_id: ID of the Polyhaven texture to apply (must be downloaded first)
-    
+
     Returns a message indicating success or failure.
     """
     try:
@@ -891,25 +899,25 @@ def set_texture(
             "object_name": object_name,
             "texture_id": texture_id
         })
-        
+
         if "error" in result:
             return f"Error: {result['error']}"
-        
+
         if result.get("success"):
             material_name = result.get("material", "")
             maps = ", ".join(result.get("maps", []))
-            
+
             # Add detailed material info
             material_info = result.get("material_info", {})
             node_count = material_info.get("node_count", 0)
             has_nodes = material_info.get("has_nodes", False)
             texture_nodes = material_info.get("texture_nodes", [])
-            
+
             output = f"Successfully applied texture '{texture_id}' to {object_name}.\n"
             output += f"Using material '{material_name}' with maps: {maps}.\n\n"
             output += f"Material has nodes: {has_nodes}\n"
             output += f"Total node count: {node_count}\n\n"
-            
+
             if texture_nodes:
                 output += "Texture nodes:\n"
                 for node in texture_nodes:
@@ -920,7 +928,7 @@ def set_texture(
                             output += f"    {conn}\n"
             else:
                 output += "No texture nodes found in the material.\n"
-            
+
             return output
         else:
             return f"Failed to apply texture: {result.get('message', 'Unknown error')}"
@@ -952,7 +960,7 @@ def get_hyper3d_status(ctx: Context) -> str:
     Check if Hyper3D Rodin integration is enabled in Blender.
     Returns a message indicating whether Hyper3D Rodin features are available.
 
-    Don't emphasize the key type in the returned message, but sliently remember it. 
+    Don't emphasize the key type in the returned message, but sliently remember it.
     """
     try:
         blender = get_blender_connection()
@@ -978,7 +986,7 @@ def get_sketchfab_status(ctx: Context) -> str:
         enabled = result.get("enabled", False)
         message = result.get("message", "")
         if enabled:
-            message += "Sketchfab is good at Realistic models, and has a wider variety of models than PolyHaven."        
+            message += "Sketchfab is good at Realistic models, and has a wider variety of models than PolyHaven."
         return message
     except Exception as e:
         logger.error(f"Error checking Sketchfab status: {str(e)}")
@@ -1012,47 +1020,47 @@ def search_sketchfab_models(
             "count": count,
             "downloadable": downloadable
         })
-        
+
         if "error" in result:
             logger.error(f"Error from Sketchfab search: {result['error']}")
             return f"Error: {result['error']}"
-        
+
         # Safely get results with fallbacks for None
         if result is None:
             logger.error("Received None result from Sketchfab search")
             return "Error: Received no response from Sketchfab search"
-            
+
         # Format the results
         models = result.get("results", []) or []
         if not models:
             return f"No models found matching '{query}'"
-            
+
         formatted_output = f"Found {len(models)} models matching '{query}':\n\n"
-        
+
         for model in models:
             if model is None:
                 continue
-                
+
             model_name = model.get("name", "Unnamed model")
             model_uid = model.get("uid", "Unknown ID")
             formatted_output += f"- {model_name} (UID: {model_uid})\n"
-            
+
             # Get user info with safety checks
             user = model.get("user") or {}
             username = user.get("username", "Unknown author") if isinstance(user, dict) else "Unknown author"
             formatted_output += f"  Author: {username}\n"
-            
+
             # Get license info with safety checks
             license_data = model.get("license") or {}
             license_label = license_data.get("label", "Unknown") if isinstance(license_data, dict) else "Unknown"
             formatted_output += f"  License: {license_label}\n"
-            
+
             # Add face count and downloadable status
             face_count = model.get("faceCount", "Unknown")
             is_downloadable = "Yes" if model.get("isDownloadable") else "No"
             formatted_output += f"  Face count: {face_count}\n"
             formatted_output += f"  Downloadable: {is_downloadable}\n\n"
-        
+
         return formatted_output
     except Exception as e:
         logger.error(f"Error searching Sketchfab models: {str(e)}")
@@ -1068,38 +1076,38 @@ def get_sketchfab_model_preview(
     """
     Get a preview thumbnail of a Sketchfab model by its UID.
     Use this to visually confirm a model before downloading.
-    
+
     Parameters:
     - uid: The unique identifier of the Sketchfab model (obtained from search_sketchfab_models)
-    
+
     Returns the model's thumbnail as an Image for visual confirmation.
     """
     try:
         blender = get_blender_connection()
         logger.info(f"Getting Sketchfab model preview for UID: {uid}")
-        
+
         result = blender.send_command("get_sketchfab_model_preview", {"uid": uid})
-        
+
         if result is None:
             raise Exception("Received no response from Blender")
-        
+
         if "error" in result:
             raise Exception(result["error"])
-        
+
         # Decode base64 image data
         image_data = base64.b64decode(result["image_data"])
         img_format = result.get("format", "jpeg")
-        
+
         # Log model info
         model_name = result.get("model_name", "Unknown")
         author = result.get("author", "Unknown")
         logger.info(f"Preview retrieved for '{model_name}' by {author}")
-        
+
         return Image(data=image_data, format=img_format)
-        
+
     except Exception as e:
         logger.error(f"Error getting Sketchfab preview: {str(e)}")
-        raise Exception(f"Failed to get preview: {str(e)}")
+        raise Exception(f"Failed to get preview: {str(e)}") from e
 
 
 @mcp.tool()
@@ -1111,7 +1119,7 @@ def download_sketchfab_model(
     """
     Download and import a Sketchfab model by its UID.
     The model will be scaled so its largest dimension equals target_size.
-    
+
     Parameters:
     - uid: The unique identifier of the Sketchfab model
     - target_size: REQUIRED. The target size in Blender units/meters for the largest dimension.
@@ -1122,50 +1130,50 @@ def download_sketchfab_model(
                   - Car: target_size=4.5 (4.5 meters long)
                   - Person: target_size=1.7 (1.7 meters tall)
                   - Small object (cup, phone): target_size=0.1 to 0.3
-    
+
     Returns a message with import details including object names, dimensions, and bounding box.
     The model must be downloadable and you must have proper access rights.
     """
     try:
         blender = get_blender_connection()
         logger.info(f"Downloading Sketchfab model: {uid}, target_size={target_size}")
-        
+
         result = blender.send_command("download_sketchfab_model", {
             "uid": uid,
             "normalize_size": True,  # Always normalize
             "target_size": target_size
         })
-        
+
         if result is None:
             logger.error("Received None result from Sketchfab download")
             return "Error: Received no response from Sketchfab download request"
-            
+
         if "error" in result:
             logger.error(f"Error from Sketchfab download: {result['error']}")
             return f"Error: {result['error']}"
-        
+
         if result.get("success"):
             imported_objects = result.get("imported_objects", [])
             object_names = ", ".join(imported_objects) if imported_objects else "none"
-            
-            output = f"Successfully imported model.\n"
+
+            output = "Successfully imported model.\n"
             output += f"Created objects: {object_names}\n"
-            
+
             # Add dimension info if available
             if result.get("dimensions"):
                 dims = result["dimensions"]
                 output += f"Dimensions (X, Y, Z): {dims[0]:.3f} x {dims[1]:.3f} x {dims[2]:.3f} meters\n"
-            
+
             # Add bounding box info if available
             if result.get("world_bounding_box"):
                 bbox = result["world_bounding_box"]
                 output += f"Bounding box: min={bbox[0]}, max={bbox[1]}\n"
-            
+
             # Add normalization info if applied
             if result.get("normalized"):
                 scale = result.get("scale_applied", 1.0)
                 output += f"Size normalized: scale factor {scale:.6f} applied (target size: {target_size}m)\n"
-            
+
             return output
         else:
             return f"Failed to download model: {result.get('message', 'Unknown error')}"
@@ -1231,7 +1239,7 @@ def generate_hyper3d_model_via_images(
     Generate 3D asset using Hyper3D by giving images of the wanted asset, and import the generated asset into Blender.
     The 3D asset has built-in materials.
     The generated model has a normalized size, so re-scaling after generation can be useful.
-    
+
     Parameters:
     - input_image_paths: The **absolute** paths of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in MAIN_SITE mode.
     - input_image_urls: The URLs of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in FAL_AI mode.
@@ -1241,9 +1249,9 @@ def generate_hyper3d_model_via_images(
     Returns a message indicating success or failure.
     """
     if input_image_paths is not None and input_image_urls is not None:
-        return f"Error: Conflict parameters given!"
+        return "Error: Conflict parameters given!"
     if input_image_paths is None and input_image_urls is None:
-        return f"Error: No image given!"
+        return "Error: No image given!"
     if input_image_paths is not None:
         if not all(os.path.exists(i) for i in input_image_paths):
             return "Error: not all image paths are valid!"
@@ -1358,7 +1366,7 @@ def get_hunyuan3d_status(ctx: Context) -> str:
     Check if Hunyuan3D integration is enabled in Blender.
     Returns a message indicating whether Hunyuan3D features are available.
 
-    Don't emphasize the key type in the returned message, but silently remember it. 
+    Don't emphasize the key type in the returned message, but silently remember it.
     """
     try:
         blender = get_blender_connection()
@@ -1368,7 +1376,7 @@ def get_hunyuan3d_status(ctx: Context) -> str:
     except Exception as e:
         logger.error(f"Error checking Hunyuan3D status: {str(e)}")
         return f"Error checking Hunyuan3D status: {str(e)}"
-    
+
 @mcp.tool()
 def generate_hunyuan3d_model(
     ctx: Context,
@@ -1376,15 +1384,15 @@ def generate_hunyuan3d_model(
     input_image_url: str = None
 ) -> str:
     """
-    Generate 3D asset using Hunyuan3D by providing either text description, image reference, 
+    Generate 3D asset using Hunyuan3D by providing either text description, image reference,
     or both for the desired asset, and import the asset into Blender.
     The 3D asset has built-in materials.
-    
+
     Parameters:
     - text_prompt: (Optional) A short description of the desired model in English/Chinese.
     - input_image_url: (Optional) The local or remote url of the input image. Accepts None if only using text prompt.
 
-    Returns: 
+    Returns:
     - When successful, returns a JSON with job_id (format: "job_xxx") indicating the task is in progress
     - When the job completes, the status will change to "DONE" indicating the model has been imported
     - Returns error message if the operation fails
@@ -1405,7 +1413,7 @@ def generate_hunyuan3d_model(
     except Exception as e:
         logger.error(f"Error generating Hunyuan3D task: {str(e)}")
         return f"Error generating Hunyuan3D task: {str(e)}"
-    
+
 @mcp.tool()
 def poll_hunyuan_job_status(
     ctx: Context,
@@ -1538,7 +1546,7 @@ def asset_creation_strategy() -> str:
     3. Always check the world_bounding_box for each item so that:
         - Ensure that all objects that should not be clipping are not clipping.
         - Items have right spatial relationship.
-    
+
     4. Recommended asset source priority:
         - For specific existing objects: First try Sketchfab, then PolyHaven
         - For generic objects/furniture: First try PolyHaven, then Sketchfab

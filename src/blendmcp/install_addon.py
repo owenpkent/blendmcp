@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -24,6 +25,8 @@ INSTALLED_ADDON_NAME = "blendmcp_addon.py"
 _LEGACY_ADDON_NAMES = ("mcpblender_addon.py",)
 # Marker used to recognize a legacy manual install (addon.py) of this addon.
 _ADDON_MARKER = '"name": "BlendMCP"'
+# A Blender config version folder: dotted ASCII digits, such as "4.2".
+_VERSION_NAME = re.compile(r"[0-9]+(\.[0-9]+)*")
 
 
 def packaged_addon_path() -> Path:
@@ -56,11 +59,11 @@ def _version_key(name: str) -> tuple[int, ...] | None:
     Returns None for names that are not dotted numbers, so callers can skip
     unrelated folders.
     """
-    parts = name.split(".")
-    try:
-        return tuple(int(p) for p in parts)
-    except ValueError:
+    # ASCII digits only: int() alone also accepts "-1", " 4", "1_0" and digits
+    # from other scripts, none of which is a Blender version folder.
+    if not _VERSION_NAME.fullmatch(name):
         return None
+    return tuple(int(p) for p in name.split("."))
 
 
 def find_blender_versions(base: Path) -> list[Path]:
@@ -132,7 +135,9 @@ def uninstall_from(version_dir: Path) -> list[Path]:
     return removed
 
 
-def _select_targets(version_dirs: list[Path], requested: str | None, all_versions: bool) -> list[Path]:
+def _select_targets(
+    version_dirs: list[Path], requested: str | None, all_versions: bool
+) -> list[Path]:
     if not version_dirs:
         return []
     if all_versions:

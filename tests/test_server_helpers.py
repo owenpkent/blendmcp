@@ -6,7 +6,6 @@ of structured code-execution errors and batch color normalization. None of them
 need a live Blender, so they run with fakes.
 """
 import json
-import socket
 
 import pytest
 
@@ -138,10 +137,10 @@ def test_send_command_does_not_retry_on_timeout():
 
     def recv(sock, buffer_size=8192):
         calls["n"] += 1
-        raise socket.timeout()
+        raise TimeoutError()
 
     conn = _connection_with_recv(recv)
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="Timeout"):
         conn.send_command("execute_code", {"code": "x"})
     assert calls["n"] == 1  # not retried; Blender may still be running it
 
@@ -225,3 +224,45 @@ def test_addon_staleness_hint_when_version_unknown():
 def test_addon_staleness_uncomparable_returns_none():
     # A source checkout reports an unparseable server version; do not warn.
     assert _addon_staleness("unknown", [1, 4, 0]) is None
+
+
+# --- findings from the fuzz harness (docs/fuzzing.md) ---
+
+def test_addon_staleness_pads_a_short_version_with_zeros():
+    # 1.4 and 1.4.0 are one version; the add-on is not out of date.
+    assert _addon_staleness("1.4.0", [1, 4]) is None
+    assert _addon_staleness("1.4", [1, 4, 0]) is None
+    assert _addon_staleness("1.4.1", [1, 4]) is not None
+
+
+def test_addon_staleness_overflowing_version_part_returns_none():
+    # JSON 1e999 reads as infinity, and int(inf) raises OverflowError.
+    assert _addon_staleness("1.4.0", [1, float("inf"), 0]) is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [[float("nan"), 0, 0], [0, float("nan"), 0, 1], [None, 1, 1], [[1], 1, 1], [10**400, 0, 0]],
+)
+def test_normalize_rgba_rejects_nan_and_non_numbers_with_value_error(bad):
+    # NaN compares false both ways, so a plain range check let it through.
+    with pytest.raises(ValueError):
+        _normalize_rgba(bad)
+
+
+class _ChunkedSock(_FakeSock):
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+
+    def recv(self, size):
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+def test_receive_full_response_survives_a_character_split_across_chunks():
+    raw = json.dumps({"status": "success", "result": {"name": "caf\u00e9"}}, ensure_ascii=False)
+    data = raw.encode("utf-8")
+    cut = data.index("\u00e9".encode("utf-8")) + 1  # between the two bytes of the character
+    conn = server.BlenderConnection("localhost", 0)
+    sock = _ChunkedSock([data[:cut], data[cut:]])
+    assert conn.receive_full_response(sock) == data
+

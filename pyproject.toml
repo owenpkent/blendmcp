@@ -32,7 +32,24 @@ package-dir = {"" = "src"}
 "Bug Tracker" = "https://github.com/owenpkent/blendmcp/issues"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.8", "hypothesis>=6.100"]
+# Coverage-guided fuzzing and its coverage report. Atheris has wheels for Linux only.
+fuzz = [
+    "atheris>=3.1; sys_platform == 'linux' and python_version >= '3.12'",
+    "coverage>=7.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long prose strings and tool docstrings; wrapping would change tool descriptions and Blender-side code.
+"src/blendmcp/addon.py" = ["E501"]
+"src/blendmcp/server.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
