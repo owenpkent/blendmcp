@@ -9,6 +9,15 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # These releases need Python 3.11, and the project supports 3.10. Dependabot pins
+    # one version for every Python, so it cannot resolve them and the job fails.
+    # `uv lock --upgrade` still picks them for 3.11 and newer. Remove both entries
+    # when requires-python moves past 3.10.
+    ignore:
+      - dependency-name: "coverage"
+        versions: [">=7.17.0"]
+      - dependency-name: "hypothesis"
+        versions: [">=6.169.0"]
 
   # GitHub Actions used by the workflows in .github/workflows.
   - package-ecosystem: "github-actions"
