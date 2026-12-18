@@ -1,6 +1,6 @@
 # blendmcp
 
-Open source MCP server that lets Claude and other LLMs drive a live Blender session. It is a telemetry-free fork of [ahujasid/blender-mcp](https://github.com/ahujasid/blender-mcp). Two pieces talk over a local TCP socket with JSON commands: a FastMCP server (`src/blendmcp/server.py`) that MCP clients launch over stdio, and a Blender add-on (`src/blendmcp/addon.py`) that listens on `localhost:9876` and runs each command on Blender's main thread.
+Open source MCP server that lets Claude and other LLMs drive a live Blender session. It is a telemetry-free fork of [ahujasid/blender-mcp](https://github.com/ahujasid/blender-mcp). Two pieces talk over a local TCP socket with JSON commands: an MCP server (`src/blendmcp/server.py`) that MCP clients launch over stdio, and a Blender add-on (`src/blendmcp/addon.py`) that listens on `localhost:9876` and runs each command on Blender's main thread.
 
 ## Key rules
 - **The server and the add-on are one protocol, keep them in sync.** A command name in `server.py` (`blender.send_command("name", {...})`) must have a handler in the `handlers` map in `BlendMCPServer._execute_command_internal` in `addon.py`, and the parameter names must match. Handlers for Poly Haven, Hyper3D, Sketchfab and Hunyuan3D are only registered when the matching sidebar toggle is on.
@@ -11,13 +11,13 @@ Open source MCP server that lets Claude and other LLMs drive a live Blender sess
 - **A tool docstring is the model-facing spec.** Claude reads it to decide whether and how to call the tool. State what each parameter means and which units apply (see Conventions).
 - **Return actionable errors.** Server tools catch exceptions and return a readable string (`"Error adding primitive: ..."`); the screenshot and preview tools raise instead, because they return an `Image`. Add-on handlers raise `ValueError` or return `{"error": ...}` with a message that names the missing object or bad value.
 - **Support Blender 3.0 and newer, including 5.x.** Shader node and socket names changed across versions. Use helpers such as `new_rgb_split_node` and address sockets by index where names differ. Behaviour you add for one Blender version needs a fallback or a test for the others (`tests/test_node_compat.py` shows the pattern).
-- **Keep `mcp` on the 1.x API.** `server.py` imports `FastMCP` from `mcp.server.fastmcp`, which `mcp` 2.x renamed. The allowed range is in `pyproject.toml`; CI also runs the suite against the lowest allowed `mcp`.
+- **Keep `server.py` working on `mcp` 1.x and 2.x.** It imports the 2.x names (`MCPServer` from `mcp.server.mcpserver`) and falls back to the 1.x ones (`FastMCP` from `mcp.server.fastmcp`). Register tools with `@tool(**_PRESET)` (never `@mcp.tool()`), which serializes calls and keeps error text. Pick the preset by what the tool does: `_READ`, `_EDIT`, `_DESTRUCTIVE`, `_WEB_READ`, `_WEB_EDIT`, `_WEB_DESTRUCTIVE` (see `docs/tools.md`). Check any new `mcp` API against both a 2.x and the lowest 1.x. The allowed range is in `pyproject.toml`; CI also runs the suite against the lowest allowed `mcp`.
 - **The server speaks MCP over stdio.** Never `print()` to stdout from `server.py`; use `logger`.
-- **Adding a tool touches several places, keep them in sync:** the `@mcp.tool()` function in `src/blendmcp/server.py`, the handler and its entry in the `handlers` map in `src/blendmcp/addon.py`, tests in `tests/`, the reference entry in `docs/tools.md`, a `CHANGELOG.md` line under `[Unreleased]`, and a real-Blender smoke test naming the Blender version in the PR.
+- **Adding a tool touches several places, keep them in sync:** the `@tool(...)` function in `src/blendmcp/server.py`, the handler and its entry in the `handlers` map in `src/blendmcp/addon.py`, tests in `tests/`, the reference entry in `docs/tools.md`, a `CHANGELOG.md` line under `[Unreleased]`, and a real-Blender smoke test naming the Blender version in the PR.
 - **The unit tests cannot prove an add-on change works.** They run against a fake `bpy`. Any change to `addon.py` needs a manual smoke test in Blender before merge.
 
 ## Stack and layout
-- Python 3.10+, `mcp` 1.x (`FastMCP`). Built with `uv`; the build backend is setuptools.
+- Python 3.10+, `mcp` 1.x or 2.x (`FastMCP` / `MCPServer`). Built with `uv`; the build backend is setuptools.
 - `src/blendmcp/server.py`: the MCP tools and the `asset_creation_strategy` prompt, `BlenderConnection` (socket client with reconnect-once-and-retry), and `main()` (runs the server, or the `install-addon` subcommand).
 - `src/blendmcp/addon.py`: the Blender add-on. `BlendMCPServer` (socket server and command dispatch), the handler methods, the sidebar panel and operators, and `register()` / `unregister()` with the scene properties. `bl_info["version"]` lives here.
 - `src/blendmcp/install_addon.py`: copies the bundled add-on into Blender's add-ons folder (`blendmcp install-addon`). Stdlib only.

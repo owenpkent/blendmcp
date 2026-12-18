@@ -6,6 +6,8 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ### Added
 
+- MCP tool annotations on all 29 tools (read-only, destructive and open-world hints), so clients can tell a harmless call from a risky one. They are left off on an `mcp` SDK that predates them.
+- An end-to-end stdio test (`tests/test_stdio.py`) that starts the real server as a program and talks to it with hand-written protocol messages, and unit tests for the tool wrapper.
 - Ruff linting (`uv run ruff check .`: line length 100, rules `E,F,W,I,UP,B`, target Python 3.10), run in CI before the tests. `ruff format` is not enforced.
 - CI runs on Windows as well as Ubuntu, and on Python 3.13. The matrix is now Ubuntu and Windows with Python 3.10 and 3.13 (it was Ubuntu only, with 3.10, 3.11 and 3.12).
 - An `oldest-mcp` CI job that runs the test suite against the lowest `mcp` version the package allows.
@@ -18,12 +20,16 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ### Changed
 
+- blendmcp now runs on version 2 of the `mcp` SDK as well as version 1 (`mcp[cli]>=1.3.0,<3`). A fresh install picks up 2.x; an environment that already holds 1.x keeps working. The tools, their arguments and their replies are the same under both, and CI tests both ends of the range.
+- Tools run one at a time, in the order the calls were sent, under either SDK. They share one socket to Blender, and `mcp` 2.x would otherwise run calls that arrive together side by side.
+- A tool now runs on a worker thread, so the server keeps answering (a ping, a cancellation) while a long download or generation is under way.
 - `docs/releasing.md` covers the lint step, the two places the version is edited (`pyproject.toml` and `bl_info["version"]` in `src/blendmcp/addon.py`), the committed `uv.lock`, and the tag check. A test keeps those, `__version__` and the top released changelog entry in agreement.
 - The README links the new documentation and its Development section shows the lint and test commands.
 - The changelog now follows the Keep a Changelog format.
 
 ### Fixed
 
+- A failing tool still says why under `mcp` 2.x. Left alone, 2.x reports only "Error executing tool" for anything but its own error type, which hid the reason when `get_viewport_screenshot` or `get_sketchfab_model_preview` failed.
 - A colour with a `NaN` component was accepted, and a `null`, a nested list or an oversized integer raised the wrong exception type instead of the documented `ValueError`.
 - An add-on reporting a shorter version (`[1, 4]`) was told it was out of date against server `1.4.0`.
 - A multi-byte character split across two socket reads failed the whole exchange with the add-on.

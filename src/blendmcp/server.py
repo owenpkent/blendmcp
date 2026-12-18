@@ -1,10 +1,13 @@
 # blendmcp_server.py
 import base64
+import functools
+import inspect
 import json
 import logging
 import os
 import socket
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +16,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from mcp.server.fastmcp import Context, FastMCP, Image
+import anyio
+
+try:  # mcp 2.x
+    from mcp.server.mcpserver import Context, Image, MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # mcp 1.x, where the same class was called FastMCP
+    from mcp.server.fastmcp import Context, Image
+    from mcp.server.fastmcp import FastMCP as MCPServer
+    from mcp.server.fastmcp.exceptions import ToolError
 
 # Configure logging
 logging.basicConfig(level=logging.INFO,
@@ -211,7 +222,7 @@ class BlenderConnection:
             raise Exception(f"Communication error with Blender: {str(e)}") from e
 
 @asynccontextmanager
-async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+async def server_lifespan(server: MCPServer) -> AsyncIterator[dict[str, Any]]:
     """Manage server startup and shutdown lifecycle"""
     # We don't need to create a connection here since we're using the global connection
     # for resources and tools
@@ -235,11 +246,99 @@ async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
             _blender_connection = None
         logger.info("BlendMCP server shut down")
 
+
+
+def _server_version() -> str:
+    """Return the installed blendmcp package version, or 'unknown'."""
+    try:
+        from importlib.metadata import version
+        return version("blendmcp")
+    except Exception:
+        return "unknown"
+
+
+def _hints(**kwargs) -> dict:
+    """Tool annotations for clients that show or act on them (older SDKs have none)."""
+    try:
+        from mcp.types import ToolAnnotations
+    except ImportError:
+        return {}
+    if "annotations" not in inspect.signature(MCPServer.tool).parameters:
+        return {}
+    return {"annotations": ToolAnnotations(**kwargs)}
+
+
+# What each tool can do, so an MCP client can tell a harmless call from a risky
+# one. "Destructive" means: deletes something, or runs arbitrary code. "Open
+# world" means the tool reaches beyond Blender (an outside service, or anything
+# Python can reach).
+_READ = _hints(readOnlyHint=True, openWorldHint=False)
+_EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+_DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+_WEB_READ = _hints(readOnlyHint=True, openWorldHint=True)
+_WEB_EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+_WEB_DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+
+
+def _new_server() -> MCPServer:
+    """An empty server; it reports blendmcp's own version where the SDK lets it (mcp 2.x)."""
+    options = {}
+    if "version" in inspect.signature(MCPServer.__init__).parameters:
+        options["version"] = _server_version()
+    return MCPServer("BlendMCP", lifespan=server_lifespan, **options)
+
+
+def _one_at_a_time(mcp: MCPServer):
+    """A stand-in for ``mcp.tool`` that keeps two promises the tools rely on.
+
+    One tool runs at a time, in the order the calls arrived. The tools share one
+    socket to Blender, which answers one command at a time, and a client may send
+    several calls at once. mcp 1.x ran sync tools on the event loop, one by one;
+    2.x runs each on its own worker thread, so the turn is taken here.
+
+    A failure keeps its reason. mcp 2.x passes on the text of a ``ToolError``
+    alone and reports anything else as a bare "Error executing tool"; the two
+    Image tools raise on failure, and their message is what lets the caller react.
+
+    The tool itself runs on a worker thread under either SDK, which leaves the
+    server free to answer pings while a long download or generation is under way.
+    The returned decorator hands back the original function, so the module-level
+    tool names stay plain callables.
+    """
+    turn = anyio.Lock()  # fair: hands out turns in the order they were asked for
+    # A cancelled call can give up its turn while its thread is still talking to
+    # Blender; the thread holds this until it is really done.
+    busy = threading.Lock()
+
+    def tool(**options):
+        def register(fn):
+            def run(*args, **kwargs):
+                with busy:
+                    return fn(*args, **kwargs)
+
+            @functools.wraps(fn)
+            async def guarded(*args, **kwargs):
+                async with turn:
+                    try:
+                        return await anyio.to_thread.run_sync(
+                            functools.partial(run, *args, **kwargs)
+                        )
+                    except ToolError:
+                        raise
+                    except Exception as exc:
+                        raise ToolError(str(exc) or type(exc).__name__) from exc
+
+            mcp.tool(**options)(guarded)
+            return fn
+
+        return register
+
+    return tool
+
+
 # Create the MCP server with lifespan support
-mcp = FastMCP(
-    "BlendMCP",
-    lifespan=server_lifespan
-)
+mcp = _new_server()
+tool = _one_at_a_time(mcp)
 
 # Resource endpoints
 
@@ -281,15 +380,6 @@ def get_blender_connection():
     return _blender_connection
 
 
-def _server_version() -> str:
-    """Return the installed blendmcp package version, or 'unknown'."""
-    try:
-        from importlib.metadata import version
-        return version("blendmcp")
-    except Exception:
-        return "unknown"
-
-
 def _addon_staleness(server_version: str, addon_version):
     """Return an update hint if the addon is older than the server, else None.
 
@@ -316,7 +406,7 @@ def _addon_staleness(server_version: str, addon_version):
     return None
 
 
-@mcp.tool()
+@tool(**_READ)
 def get_blender_status(ctx: Context) -> str:
     """
     Report whether the MCP server can reach Blender and which integrations are
@@ -376,7 +466,7 @@ def get_blender_status(ctx: Context) -> str:
     return json.dumps(status, indent=2)
 
 
-@mcp.tool()
+@tool(**_READ)
 def get_scene_info(ctx: Context) -> str:
     """Get detailed information about the current Blender scene"""
     try:
@@ -389,7 +479,7 @@ def get_scene_info(ctx: Context) -> str:
         logger.error(f"Error getting scene info from Blender: {str(e)}")
         return f"Error getting scene info: {str(e)}"
 
-@mcp.tool()
+@tool(**_READ)
 def get_object_info(ctx: Context, object_name: str) -> str:
     """
     Get detailed information about a specific object in the Blender scene.
@@ -454,7 +544,7 @@ def _capture_viewport_image(blender, max_size: int = 800) -> Image:
     return Image(data=image_bytes, format="png")
 
 
-@mcp.tool()
+@tool(**_READ)
 def get_viewport_screenshot(ctx: Context, max_size: int = 800) -> Image:
     """
     Capture a screenshot of the current Blender 3D viewport.
@@ -472,7 +562,7 @@ def get_viewport_screenshot(ctx: Context, max_size: int = 800) -> Image:
         raise Exception(f"Screenshot failed: {str(e)}") from e
 
 
-@mcp.tool()
+@tool(**_WEB_DESTRUCTIVE)
 def execute_blender_code(ctx: Context, code: str, return_screenshot: bool = False):
     """
     Execute arbitrary Python code in Blender. Make sure to do it step-by-step by breaking it into smaller chunks.
@@ -545,7 +635,7 @@ def _normalize_rgba(color):
     return rgba
 
 
-@mcp.tool()
+@tool(**_EDIT)
 def add_primitive(
     ctx: Context,
     primitive_type: str = "CUBE",
@@ -583,7 +673,7 @@ def add_primitive(
         return f"Error adding primitive: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_EDIT)
 def modify_object(
     ctx: Context,
     name: str,
@@ -622,7 +712,7 @@ def modify_object(
         return f"Error modifying object: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_DESTRUCTIVE)
 def delete_object(ctx: Context, name: str) -> str:
     """
     Delete an object from the scene by name.
@@ -639,7 +729,7 @@ def delete_object(ctx: Context, name: str) -> str:
         return f"Error deleting object: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_EDIT)
 def set_material(
     ctx: Context,
     object_name: str,
@@ -680,7 +770,7 @@ def set_material(
         return f"Error setting material: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_EDIT)
 def duplicate_object(
     ctx: Context,
     name: str,
@@ -711,7 +801,7 @@ def duplicate_object(
         return f"Error duplicating object: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_DESTRUCTIVE)
 def batch_edit(ctx: Context, operations: list[dict]) -> str:
     """
     Apply several editing operations in a single round trip. Use this for bulk
@@ -745,7 +835,7 @@ def batch_edit(ctx: Context, operations: list[dict]) -> str:
         return f"Error in batch_edit: {str(e)}"
 
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def get_polyhaven_categories(ctx: Context, asset_type: str = "hdris") -> str:
     """
     Get a list of categories for a specific asset type on Polyhaven.
@@ -777,7 +867,7 @@ def get_polyhaven_categories(ctx: Context, asset_type: str = "hdris") -> str:
         logger.error(f"Error getting Polyhaven categories: {str(e)}")
         return f"Error getting Polyhaven categories: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def search_polyhaven_assets(
     ctx: Context,
     asset_type: str = "all",
@@ -826,7 +916,7 @@ def search_polyhaven_assets(
         logger.error(f"Error searching Polyhaven assets: {str(e)}")
         return f"Error searching Polyhaven assets: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def download_polyhaven_asset(
     ctx: Context,
     asset_id: str,
@@ -877,7 +967,7 @@ def download_polyhaven_asset(
         logger.error(f"Error downloading Polyhaven asset: {str(e)}")
         return f"Error downloading Polyhaven asset: {str(e)}"
 
-@mcp.tool()
+@tool(**_EDIT)
 def set_texture(
     ctx: Context,
     object_name: str,
@@ -936,7 +1026,7 @@ def set_texture(
         logger.error(f"Error applying texture: {str(e)}")
         return f"Error applying texture: {str(e)}"
 
-@mcp.tool()
+@tool(**_READ)
 def get_polyhaven_status(ctx: Context) -> str:
     """
     Check if PolyHaven integration is enabled in Blender.
@@ -954,7 +1044,7 @@ def get_polyhaven_status(ctx: Context) -> str:
         logger.error(f"Error checking PolyHaven status: {str(e)}")
         return f"Error checking PolyHaven status: {str(e)}"
 
-@mcp.tool()
+@tool(**_READ)
 def get_hyper3d_status(ctx: Context) -> str:
     """
     Check if Hyper3D Rodin integration is enabled in Blender.
@@ -974,7 +1064,7 @@ def get_hyper3d_status(ctx: Context) -> str:
         logger.error(f"Error checking Hyper3D status: {str(e)}")
         return f"Error checking Hyper3D status: {str(e)}"
 
-@mcp.tool()
+@tool(**_READ)
 def get_sketchfab_status(ctx: Context) -> str:
     """
     Check if Sketchfab integration is enabled in Blender.
@@ -992,7 +1082,7 @@ def get_sketchfab_status(ctx: Context) -> str:
         logger.error(f"Error checking Sketchfab status: {str(e)}")
         return f"Error checking Sketchfab status: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def search_sketchfab_models(
     ctx: Context,
     query: str,
@@ -1068,7 +1158,7 @@ def search_sketchfab_models(
         logger.error(traceback.format_exc())
         return f"Error searching Sketchfab models: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def get_sketchfab_model_preview(
     ctx: Context,
     uid: str
@@ -1110,7 +1200,7 @@ def get_sketchfab_model_preview(
         raise Exception(f"Failed to get preview: {str(e)}") from e
 
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def download_sketchfab_model(
     ctx: Context,
     uid: str,
@@ -1195,7 +1285,7 @@ def _process_bbox(original_bbox: list[float] | list[int] | None) -> list[int] | 
     except OverflowError:  # an integer too large for a float
         raise ValueError("Incorrect number range: bbox value is too large!") from None
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def generate_hyper3d_model_via_text(
     ctx: Context,
     text_prompt: str,
@@ -1231,7 +1321,7 @@ def generate_hyper3d_model_via_text(
         logger.error(f"Error generating Hyper3D task: {str(e)}")
         return f"Error generating Hyper3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def generate_hyper3d_model_via_images(
     ctx: Context,
     input_image_paths: list[str]=None,
@@ -1287,7 +1377,7 @@ def generate_hyper3d_model_via_images(
         logger.error(f"Error generating Hyper3D task: {str(e)}")
         return f"Error generating Hyper3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def poll_rodin_job_status(
     ctx: Context,
     subscription_key: str=None,
@@ -1330,7 +1420,7 @@ def poll_rodin_job_status(
         logger.error(f"Error generating Hyper3D task: {str(e)}")
         return f"Error generating Hyper3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def import_generated_asset(
     ctx: Context,
     name: str,
@@ -1363,7 +1453,7 @@ def import_generated_asset(
         logger.error(f"Error generating Hyper3D task: {str(e)}")
         return f"Error generating Hyper3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_READ)
 def get_hunyuan3d_status(ctx: Context) -> str:
     """
     Check if Hunyuan3D integration is enabled in Blender.
@@ -1380,7 +1470,7 @@ def get_hunyuan3d_status(ctx: Context) -> str:
         logger.error(f"Error checking Hunyuan3D status: {str(e)}")
         return f"Error checking Hunyuan3D status: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def generate_hunyuan3d_model(
     ctx: Context,
     text_prompt: str = None,
@@ -1417,7 +1507,7 @@ def generate_hunyuan3d_model(
         logger.error(f"Error generating Hunyuan3D task: {str(e)}")
         return f"Error generating Hunyuan3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_READ)
 def poll_hunyuan_job_status(
     ctx: Context,
     job_id: str=None,
@@ -1446,7 +1536,7 @@ def poll_hunyuan_job_status(
         logger.error(f"Error generating Hunyuan3D task: {str(e)}")
         return f"Error generating Hunyuan3D task: {str(e)}"
 
-@mcp.tool()
+@tool(**_WEB_EDIT)
 def import_generated_asset_hunyuan(
     ctx: Context,
     name: str,
