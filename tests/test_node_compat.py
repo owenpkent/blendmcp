@@ -61,6 +61,7 @@ class FakeNodes(list):
             'ShaderNodeTexCoord': ([], ['Generated', 'Normal', 'UV']),
             'ShaderNodeMapping': (['Vector'], ['Vector']),
             'ShaderNodeTexImage': (['Vector'], ['Color', 'Alpha']),
+            'ShaderNodeNormalMap': (['Strength', 'Color'], ['Normal']),
             'ShaderNodeMixRGB': ([factor_name, 'Color1', 'Color2'], ['Color']),
         }
         split_layouts = {
@@ -151,6 +152,12 @@ def assert_link(source, target):
     # lookups below key off normalized names, so 'Rough' must still beat ARM.G
     # and 'AO' must still reach the base-color mix.
     pytest.param(['Diffuse', 'arm', 'AO', 'Rough'], id='polyhaven-casing'),
+    # Every spelling of a normal map, each through exactly one Normal Map node.
+    pytest.param(['color', 'arm', 'normal'], id='normal'),
+    pytest.param(['color', 'arm', 'Normal'], id='normal-capitalized'),
+    pytest.param(['color', 'arm', 'nor'], id='nor'),
+    pytest.param(['color', 'arm', 'gl'], id='nor-gl'),
+    pytest.param(['color', 'arm', 'dx'], id='nor-dx'),
 ])
 def test_set_texture_material_graph(monkeypatch, node_api, maps):
     nodes, factor_name = node_api
@@ -222,6 +229,16 @@ def test_set_texture_material_graph(monkeypatch, node_api, maps):
         assert principled.inputs['Roughness'].links == []
         assert principled.inputs['Metallic'].links == []
         ao_source = textures['ao'].outputs['Color']
+
+    normal_key = next((k for k in keys if k in ('normal', 'nor', 'gl', 'dx')), None)
+    normal_maps = [n for n in nodes if n.bl_idname == 'ShaderNodeNormalMap']
+    if normal_key:
+        normal_map, = normal_maps
+        assert_link(textures[normal_key].outputs['Color'], normal_map.inputs['Color'])
+        assert_link(normal_map.outputs['Normal'], principled.inputs['Normal'])
+    else:
+        assert normal_maps == []
+        assert principled.inputs['Normal'].links == []
 
     mixes = [n for n in nodes if n.bl_idname == 'ShaderNodeMixRGB']
     if color_key:

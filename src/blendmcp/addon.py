@@ -1368,7 +1368,7 @@ class BlendMCPServer:
                     break
 
             # Handle normal maps
-            for map_name in ['gl', 'dx', 'nor']:
+            for map_name in ['gl', 'dx', 'nor', 'normal']:
                 if map_name in texture_nodes:
                     normal_map_node = nodes.new(type='ShaderNodeNormalMap')
                     normal_map_node.location = (100, 100)
