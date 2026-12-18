@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urljoin, urlsplit
 
-from fuzz.fakes import install_fake_bpy
+from fuzz.fakes import install_fake_bpy, reset_fake_bpy
 
 install_fake_bpy()
 
@@ -96,6 +96,7 @@ class FakeSocket:
     def __init__(self, chunks):
         self._chunks = [chunk for chunk in chunks if chunk]
         self.sent: list[bytes] = []
+        self.reads: list[int] = []  # the size of each piece really handed out
 
     def settimeout(self, _seconds) -> None:
         pass
@@ -109,6 +110,7 @@ class FakeSocket:
         chunk = self._chunks.pop(0)
         if len(chunk) > size:
             self._chunks.insert(0, chunk[size:])
+        self.reads.append(min(len(chunk), size))
         return chunk[:size]
 
     def close(self) -> None:
@@ -148,7 +150,8 @@ def _is_json(raw: bytes) -> bool:
 
 def run_reply(chunks):
     """Send one command through the server's connection to a fake add-on that
-    answers with `chunks`. Returns ("ok", value) or ("error", exception)."""
+    answers with `chunks`. Returns ("ok", value) or ("error", exception), and the
+    size of each read the server made."""
     sock = FakeSocket(chunks)
     connection = server.BlenderConnection("localhost", 0, sock=sock)
     connection.connect = lambda timeout=5.0: False  # never reach for a real socket
@@ -162,13 +165,13 @@ def run_reply(chunks):
             )
             _expect(str(exc) != "", "an error with no message")
             _expect(connection.sock is None, "a failed exchange left the socket in place")
-            return "error", exc
+            return "error", exc, sock.reads
     _expect(len(sock.sent) == 1, "the command was not sent exactly once")
     sent = json.loads(sock.sent[0].decode("utf-8"))
     _expect(
         sent == {"type": "get_scene_info", "params": {"probe": 1}}, "the command was altered"
     )
-    return "ok", value
+    return "ok", value, sock.reads
 
 
 def check_reply(chunks) -> None:
@@ -176,12 +179,12 @@ def check_reply(chunks) -> None:
 
     A reply that is one JSON object with status other than "error" gives its
     "result" however it was cut. A reply with status "error" gives an error. Any
-    other outcome must still be the plain Exception or a result that some
-    chunk-aligned prefix of the stream really carried.
+    other outcome must still be the plain Exception or a result that the stream
+    really carried up to the end of some read.
     """
     chunks = [c for c in chunks if c]
     stream = b"".join(chunks)
-    outcome, value = run_reply(chunks)
+    outcome, value, reads = run_reply(chunks)
     whole = _json_or_none(stream)
     if isinstance(whole, dict):
         if whole.get("status") == "error":
@@ -195,10 +198,11 @@ def check_reply(chunks) -> None:
             _expect(_same(value, whole.get("result", {})), "the result differs from the reply")
         return
     if outcome == "ok":
-        # Only a chunk-aligned prefix that is itself a whole reply can be answered.
+        # Only a prefix that is itself a whole reply can be answered, and only where a
+        # read ended: a chunk larger than the read size arrives in several reads.
         position, carried = 0, False
-        for chunk in chunks:
-            position += len(chunk)
+        for size in reads:
+            position += size
             prefix = _json_or_none(stream[:position])
             if isinstance(prefix, dict) and prefix.get("status") != "error":
                 carried = carried or _same(value, prefix.get("result", {}))
@@ -281,6 +285,7 @@ def run_command_stream(chunks):
         addon.bpy.app.timers, "register", lambda fn, first_interval=0.0: fn()
     ):
         instance._handle_client(client)
+    reset_fake_bpy()
     responses = []
     for payload in client.sent:
         try:
@@ -493,6 +498,8 @@ class Sandbox:
             ("blendermcp_sketchfab_api_key", SKETCHFAB_TOKEN),
             ("blendermcp_hyper3d_api_key", HYPER3D_TOKEN),
             ("blendermcp_hyper3d_mode", "FAL_AI"),
+            ("blendermcp_hunyuan3d_secret_id", HUNYUAN_SECRET_ID),
+            ("blendermcp_hunyuan3d_secret_key", HUNYUAN_SECRET_KEY),
         ):
             enter(mock.patch.object(scene, key, value, create=True))
         enter(mock.patch.object(addon.bpy.ops.import_scene, "gltf", self._importer("gltf")))
@@ -502,6 +509,7 @@ class Sandbox:
 
     def __exit__(self, *exc_info):
         self._stack.close()
+        reset_fake_bpy()
         self.escaped = self._escaped_files()
         shutil.rmtree(self.root, ignore_errors=True)
         return False
@@ -529,6 +537,8 @@ class Sandbox:
 
 SKETCHFAB_TOKEN = "SKETCHFAB-TOKEN-0123456789"
 HYPER3D_TOKEN = "HYPER3D-TOKEN-0123456789"
+HUNYUAN_SECRET_ID = "HUNYUAN-ID-0123456789"
+HUNYUAN_SECRET_KEY = "HUNYUAN-KEY-0123456789"
 
 
 def _same_folder(path: str, folder: Path) -> bool:
@@ -678,6 +688,14 @@ def check_provider(kind: int, status: int, body: bytes) -> None:
     if named and not _https_with_host(named):
         _expect("error" in result, f"a vendor URL that is not https was fetched: {named!r}")
         _expect(len(box.calls) == 1, f"a second request after a URL that is not https: {named!r}")
+    if kind == 4:
+        # Whatever the reply, it has to have been asked for: an error raised before the
+        # request (signing, say) would otherwise pass for a handled reply.
+        _expect([c.method for c in box.calls] == ["POST"], "the poll did not make exactly one POST")
+        if status == 200 and isinstance(parsed, dict):
+            _expect(_same(result, parsed), "the poll reply was altered")
+            return
+        _expect("error" in result, "a poll reply that is not a usable object was passed on")
     if "error" in result:
         _expect(isinstance(result["error"], str), "an error that is not text")
         return
@@ -702,10 +720,8 @@ def check_provider(kind: int, status: int, body: bytes) -> None:
     elif kind == 5:
         _expect(result.get("success") is True and box.imports, "a download with no import")
         _expect(len(box.calls) == 2, "a download that did not fetch exactly one archive")
-    elif kind in (6, 7):
-        _expect(result.get("succeed") is True and box.imports, "an import that imported nothing")
     else:
-        _expect(_same(result, parsed), "the poll reply was altered")
+        _expect(result.get("succeed") is True and box.imports, "an import that imported nothing")
 
 
 # ------------------------------------------------- downloads that redirect ----
@@ -1235,6 +1251,48 @@ def check_version_key(name: str) -> None:
         _expect(key is None, f"{name!r} was taken for a Blender version: {key!r}")
 
 
+def _runs_the_addon(name: str) -> bool:
+    """The oracle's own test for Blender 3.1 or newer, the first with Python 3.10."""
+    major, minor = [*(int(p) for p in name.split(".")), 0][:2]
+    return major > 3 or (major == 3 and minor >= 1)
+
+
+def check_install_command(base: Path, found: list[Path]) -> None:
+    """`blendmcp install-addon` over a config folder: it installs into the folders it
+    was asked for, never into a Blender too old to load the add-on, and its exit code
+    says whether it installed anything."""
+    usable = [p for p in found if _runs_the_addon(p.name)]
+    source = scratch() / "source.py"
+    source.write_bytes(b"# addon\n")
+
+    def run(*argv) -> int:
+        with (
+            quiet(),
+            mock.patch.object(install_addon, "discover_version_dirs", lambda: list(found)),
+            mock.patch.object(install_addon, "packaged_addon_path", lambda: source),
+        ):
+            return install_addon.main(list(argv))
+
+    def installed() -> list[Path]:
+        name = install_addon.INSTALLED_ADDON_NAME
+        return [p for p in found if (install_addon.addons_dir(p) / name).exists()]
+
+    runs = [([], usable[-1:]), (["--all"], usable)]
+    for folder in {p.name: p for p in (*found[:2], *found[-1:])}.values():
+        wanted = [folder] if folder in usable else []
+        runs.append((["--blender-version", folder.name], wanted))
+    _expect(run("--list") == (0 if found else 1), "--list gave the wrong exit code")
+    for argv, wanted in runs:
+        code = run(*argv)
+        _expect(installed() == wanted, f"install-addon {argv} wrote to the wrong folders")
+        _expect(code == (0 if wanted else 1), f"install-addon {argv} exited with {code}")
+        code = run("--uninstall", "--all")
+        _expect(code == (0 if found else 1), f"uninstall exited with {code}")
+        _expect(installed() == [], "uninstall left a copy behind")
+    for folder in found:
+        shutil.rmtree(folder / "scripts", ignore_errors=True)
+
+
 def check_install(names: list[str], legacy: bytes) -> None:
     """Installing into a Blender config folder.
 
@@ -1271,6 +1329,12 @@ def check_install(names: list[str], legacy: bytes) -> None:
                 install_addon._select_targets(found, None, False) == [found[-1]],
                 "the default is not the newest",
             )
+        for folder in found:
+            supported = install_addon.is_supported_version(folder.name)
+            _expect(supported == _runs_the_addon(folder.name), f"{folder.name!r}: {supported}")
+        # A long folder name plus the add-on's own path can pass Windows' 260 characters.
+        if all(len(p.name) <= 64 for p in found):
+            check_install_command(base, found)
         _check_installation(base / "4.2", legacy)
     finally:
         shutil.rmtree(base, ignore_errors=True)

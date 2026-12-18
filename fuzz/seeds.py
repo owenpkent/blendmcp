@@ -124,6 +124,9 @@ COMMAND = [
     _cut(2, _command("execute_code", {"code": "x = '\u00e9'"})),
 ]  # fmt: skip
 
+# A whole reply that fills one 8192-byte read exactly, then junk in the next read.
+REPLY.append(b"\x00" + b'{"result": "ok"}'.ljust(8192) + b"x")
+
 # ------------------------------------------------------------------- provider ----
 
 _OK_STATUS, _UNAUTHORISED, _MISSING, _FAILED = 0, 3, 4, 5
@@ -407,6 +410,10 @@ VERSIONS = [
     _install(b"", "4.01", "04.1", "0", "0.0"),
     _install(b"", "9" * 40 + ".1", "4.2"),
     _install(b"", "CON", "4.2", "nul"),
+    # Around the oldest Blender the add-on loads in (3.1): both sides, then old ones only.
+    _install(b"", "2.93", "3.0", "3.1", "4.2"),
+    _install(_OURS, "2.79", "3", "3.0", "3.0.9"),
+    _install(b"", "3.0", "3.1.0"),
     _install(b"\xff\xfe" + _OURS, "4.2"),
     _install(b'"n\x80ame": "BlendMCP"', "4.2"),
     _install(b""),

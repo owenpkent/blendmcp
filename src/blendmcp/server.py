@@ -292,6 +292,8 @@ def _hints(**kwargs) -> dict:
 # (an outside service, or anything Python can reach); a status check that calls a
 # service with the user's key counts.
 _READ = _hints(readOnlyHint=True, openWorldHint=False)
+# destructiveHint=False promises that a tool only adds. One that overwrites a value in
+# place (a transform, a material's color) is destructive by the MCP definition.
 _EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 _DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 _WEB_READ = _hints(readOnlyHint=True, openWorldHint=True)
@@ -698,7 +700,7 @@ def add_primitive(
         return f"Error adding primitive: {str(e)}"
 
 
-@tool(**_EDIT)
+@tool(**_DESTRUCTIVE)
 def modify_object(
     ctx: Context,
     name: str,
@@ -754,7 +756,7 @@ def delete_object(ctx: Context, name: str) -> str:
         return f"Error deleting object: {str(e)}"
 
 
-@tool(**_EDIT)
+@tool(**_DESTRUCTIVE)
 def set_material(
     ctx: Context,
     object_name: str,

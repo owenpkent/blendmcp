@@ -9,6 +9,7 @@ would take a long time to reach. See docs/fuzzing.md.
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from blendmcp import addon
-from fuzz import targets
+from fuzz import fakes, targets
 from fuzz.seeds import SEEDS, _zip
 
 NAMES = sorted(targets.TARGETS)
@@ -36,6 +37,18 @@ def test_every_target_has_seeds():
 )
 def test_seed_replays(name, index):
     targets.TARGETS[name](SEEDS[name][index])
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_target_does_not_pile_up_mock_calls(name):
+    # A mock keeps every call made on it: over a long run that is memory per input.
+    fakes.reset_fake_bpy()
+    for seed in SEEDS[name]:
+        targets.TARGETS[name](seed)
+    assert [len(m.mock_calls) for m in fakes.fake_mocks()] == [0] * len(fakes.fake_mocks())
+    # A real mapping, not a mock: a dict from the fake, or the real library's own type
+    # when `requests` was loaded first.
+    assert isinstance(addon.REQ_HEADERS, Mapping)
 
 
 def test_command_table_matches_the_addon():

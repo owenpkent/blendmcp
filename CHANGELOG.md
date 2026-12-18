@@ -39,10 +39,14 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - `blendmcp install-addon` skips Blender folders older than 3.1, where the add-on cannot load, and refuses an explicit `--blender-version` below it. `--uninstall` still works there.
 - A reply from the add-on that is not UTF-8 fails at once with a readable error, where it used to wait for the full timeout.
 - Under `mcp` 2.x the traceback of a failing tool is written to the server log again.
-- Tool annotations corrected: `set_texture` and `download_polyhaven_asset` are marked destructive, and `get_blender_status` and `get_sketchfab_status` are marked open-world.
+- Tool annotations corrected: `set_texture`, `download_polyhaven_asset`, `modify_object` and `set_material` are marked destructive (they delete or overwrite), and `get_blender_status` and `get_sketchfab_status` are marked open-world.
+
+- `poll_hunyuan_job_status` reports an error when the service's reply is not a JSON object, where it used to pass the reply on.
+- `get_sketchfab_status` reports the integration as disabled when its toggle is off. With a key saved it said enabled.
 
 ### Security
 
+- With the Sketchfab toggle off, a saved key no longer makes `get_blender_status` and `get_sketchfab_status` contact Sketchfab.
 - The Sketchfab preview and download commands refuse a model uid that is not a plain token. A uid such as `../..` could change the API endpoint called with the user's token, and could write the downloaded archive outside the temporary folder.
 - The Poly Haven model download skips an included file whose name, taken from the API reply, would land outside the download folder.
 - The add-on only fetches a file when the URL a Poly Haven, Hyper3D Rodin or Sketchfab reply names is an absolute https URL with a host. Before, it requested whatever the reply said (an `http://`, `file:` or other URL). A refused URL returns an error, or for a Poly Haven included file or texture map skips that file. Redirects are followed one hop at a time and each hop must be https too.

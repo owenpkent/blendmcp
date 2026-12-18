@@ -126,6 +126,15 @@ def _path_inside(base_dir, relative_path):
     return target
 
 
+def _is_zip_root_entry(name):
+    """True for a zip entry that is the archive's own root folder, such as "./".
+
+    Some zip tools write one. It creates nothing, so it is not an escape, although
+    _path_inside refuses it for naming the folder itself and not something in it.
+    """
+    return name.startswith(".") and name.endswith("/") and set(name.split("/")) <= {"", "."}
+
+
 def _combine_world_bounds(world_corners):
     """Return (min_xyz, max_xyz) enclosing all given world-space corners.
 
@@ -1883,8 +1892,9 @@ class BlendMCPServer:
         enabled = bpy.context.scene.blendermcp_use_sketchfab
         api_key = bpy.context.scene.blendermcp_sketchfab_api_key
 
-        # Test the API key if present
-        if api_key:
+        # Test the API key if present. Only with the toggle on: a saved key alone must
+        # not make the add-on contact Sketchfab (get_blender_status asks every time).
+        if enabled and api_key:
             try:
                 headers = {
                     "Authorization": f"Token {api_key}"
@@ -1919,9 +1929,7 @@ class BlendMCPServer:
                     "message": f"Error testing Sketchfab API key: {str(e)}"
                 }
 
-        if enabled and api_key:
-            return {"enabled": True, "message": "Sketchfab integration is enabled and ready to use."}
-        elif enabled and not api_key:
+        if enabled:
             return {
                 "enabled": False,
                 "message": """Sketchfab integration is currently enabled, but API key is not given. To enable it:
@@ -2628,7 +2636,10 @@ class BlendMCPServer:
             )
 
             if response.status_code == 200:
-                return response.json()
+                reply = response.json()
+                if not isinstance(reply, dict):
+                    return {"error": "Hunyuan3D sent a job status that is not a JSON object"}
+                return reply
             return {
                 "error": f"API request failed with status {response.status_code}: {response}"
             }
@@ -2664,6 +2675,8 @@ class BlendMCPServer:
                 # Refuse an archive with a member that would land outside the folder
                 # (zipfile also strips "..", but the check keeps the rule in one place).
                 for member in zip_ref.namelist():
+                    if _is_zip_root_entry(member):
+                        continue
                     if _path_inside(temp_dir, member) is None:
                         return {"succeed": False, "error": "Security issue: the zip contains a file outside the extraction folder"}
                 zip_ref.extractall(temp_dir)

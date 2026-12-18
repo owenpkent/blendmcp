@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -267,6 +268,21 @@ def test_a_hunyuan_archive_with_a_plain_member_imports():
     assert box.imports and box.imports[0].path.endswith("model.obj"), result
 
 
+@pytest.mark.parametrize("root", ["./", "././", ".//"])
+def test_a_hunyuan_archive_with_an_entry_for_its_own_root_imports(root):
+    from fuzz.seeds import _zip
+
+    archive = _zip({root: b"", "./model.obj": b"v"})
+    box, result = _hunyuan("https://cdn.example/m.zip", archive)
+    assert box.imports and box.imports[0].path.endswith("model.obj"), result
+    targets.check_confined(box)
+
+
+@pytest.mark.parametrize("name", ["../", "./../", "/", ".", "..", "a/..", "", "/./"])
+def test_only_the_archive_root_itself_counts_as_a_root_entry(name):
+    assert addon._is_zip_root_entry(name) is False
+
+
 # ------------------------------------------- A4: ids in URLs and file names ----
 
 
@@ -450,3 +466,38 @@ def test_temp_files_land_in_the_sandbox_and_not_in_the_system_temp_folder():
     assert box.escaped == []
     assert not [n for n in set(os.listdir(tempfile.gettempdir())) - system if n.endswith(".hdr")]
     assert not box.root.exists()
+
+
+# ------------------------------------------------- the Sketchfab status check ----
+
+
+@pytest.mark.parametrize("toggle", [False, True])
+def test_the_sketchfab_status_makes_a_request_only_with_the_toggle_on(toggle):
+    scene = addon.bpy.context.scene
+    with (
+        Sandbox(lambda call: _json({"username": "someone"})) as box,
+        mock.patch.object(scene, "blendermcp_use_sketchfab", toggle, create=True),
+    ):
+        response = addon.BlendMCPServer()._execute_command_internal(
+            {"type": "get_sketchfab_status", "params": {}}
+        )
+    assert response["result"]["enabled"] is toggle
+    assert [c.url for c in box.calls] == (["https://api.sketchfab.com/v3/me"] if toggle else [])
+
+
+# ------------------------------------------------------- the Hunyuan3D job poll ----
+
+
+def test_the_hunyuan_poll_reaches_the_service_and_returns_its_reply():
+    body = {"Response": {"Status": "DONE"}}
+    _, box, result = targets.run_provider(4, 200, json.dumps(body).encode())
+    assert [c.method for c in box.calls] == ["POST"]
+    assert box.calls[0].url.startswith("https://hunyuan.tencentcloudapi.com")
+    assert result == body
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b"3", b'"DONE"'])
+def test_a_hunyuan_job_status_that_is_not_an_object_is_an_error(body):
+    _, box, result = targets.run_provider(4, 200, body)
+    assert len(box.calls) == 1
+    assert "not a JSON object" in result["error"]

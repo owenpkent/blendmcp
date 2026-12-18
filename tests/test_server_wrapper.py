@@ -75,15 +75,18 @@ EXPECTED = {
         "get_polyhaven_categories", "search_polyhaven_assets", "search_sketchfab_models",
         "get_sketchfab_model_preview", "poll_rodin_job_status", "poll_hunyuan_job_status",
     ],
-    # A tool that changes a value in place is an edit (set_material, modify_object).
-    "_EDIT": ["add_primitive", "modify_object", "set_material", "duplicate_object"],
+    # destructiveHint=False means additive only, so nothing that overwrites is here.
+    "_EDIT": ["add_primitive", "duplicate_object"],
     "_WEB_EDIT": [
         "download_sketchfab_model", "generate_hyper3d_model_via_text",
         "generate_hyper3d_model_via_images", "generate_hunyuan3d_model",
         "import_generated_asset", "import_generated_asset_hunyuan",
     ],
-    # set_texture removes a material of the same name and every slot of the object.
-    "_DESTRUCTIVE": ["delete_object", "batch_edit", "set_texture"],
+    # set_texture removes a material of the same name and every slot of the object;
+    # modify_object and set_material overwrite transforms and material values.
+    "_DESTRUCTIVE": [
+        "delete_object", "batch_edit", "set_texture", "modify_object", "set_material",
+    ],
     # download_polyhaven_asset deletes every node of the world for an HDRI.
     "_WEB_DESTRUCTIVE": ["execute_blender_code", "download_polyhaven_asset"],
 }
@@ -230,13 +233,13 @@ def test_the_status_tools_are_classified_by_the_requests_they_make():
 
 
 @needs_annotations
-def test_tools_that_delete_data_are_destructive_and_in_place_changes_are_edits():
+def test_tools_that_delete_or_overwrite_are_destructive_and_additive_ones_are_not():
     tools = _tools()
-    for name in ("set_texture", "download_polyhaven_asset"):
+    for name in ("set_texture", "download_polyhaven_asset", "set_material", "modify_object"):
         assert _hints(tools[name])["destructiveHint"] is True, name
     assert _hints(tools["download_polyhaven_asset"])["openWorldHint"] is True
     assert _hints(tools["set_texture"])["openWorldHint"] is False
-    for name in ("set_material", "modify_object"):
+    for name in ("add_primitive", "duplicate_object"):
         assert _hints(tools[name])["destructiveHint"] is False, name
 
 
