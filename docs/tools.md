@@ -200,7 +200,7 @@ Download and import an asset.
 | `resolution` | str | `"1k"` | For example `1k`, `2k`, `4k`; must exist for the asset |
 | `file_format` | str | None | Defaults to `hdr` for HDRIs, `jpg` for textures, `gltf` for models. Models also accept `glb`, `fbx`, `obj`, `blend`. |
 
-An HDRI is set as the world environment. A texture creates a material (named in the reply) with its maps. A model is imported into the current scene. Returns a success message, or an error if the resolution or format is not available.
+An HDRI is set as the world environment. A texture creates a material (named in the reply) with its maps connected the way `set_texture` connects them. A model is imported into the current scene. Returns a success message, or an error if the resolution or format is not available.
 
 ### `set_texture`
 
