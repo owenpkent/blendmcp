@@ -110,6 +110,7 @@ A second review found faults in the harness itself:
 - The shared mocks kept a record of every call, so a long run grew with the number of inputs. The fake `requests` headers are a real dict and `reset_fake_bpy` clears the rest after each case.
 - The `reply` oracle assumed each piece arrives in one read, so a valid reply followed by junk past the 8192-byte read size was reported as a finding. It now uses the reads that were made.
 - The `versions` seeds did not reach the installer's minimum-version check. The target now runs `install-addon` itself over each folder listing.
+- The `bounds` oracle multiplied the size by the scale factor in floats, which can round up to infinity when the target is the largest float there is (found by Atheris). It now uses exact fractions.
 
 ## Open findings
 

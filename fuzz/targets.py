@@ -36,6 +36,7 @@ import struct
 import sys
 import tempfile
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1137,10 +1138,10 @@ def check_bounds(corners, target: float) -> None:
     largest = max(dims)
     if largest > 0 and math.isfinite(target) and target > 0:
         if math.isfinite(scale) and scale >= sys.float_info.min:
-            _expect(
-                math.isclose(largest * scale, target, rel_tol=1e-9),
-                "scaling misses the target size",
-            )
+            # Exact arithmetic: near the largest float, `largest * scale` can round up to
+            # infinity although the factor is right.
+            miss = abs(Fraction(largest) * Fraction(scale) - Fraction(target))
+            _expect(miss <= Fraction(target) / 10**9, "scaling misses the target size")
         else:
             # The factor left the range of normal floats: only extreme sizes do that.
             ordinary = 1e-100 < largest < 1e100 and 1e-100 < target < 1e100

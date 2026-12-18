@@ -40,9 +40,12 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - A reply from the add-on that is not UTF-8 fails at once with a readable error, where it used to wait for the full timeout.
 - Under `mcp` 2.x the traceback of a failing tool is written to the server log again.
 - Tool annotations corrected: `set_texture`, `download_polyhaven_asset`, `modify_object` and `set_material` are marked destructive (they delete or overwrite), and `get_blender_status` and `get_sketchfab_status` are marked open-world.
-
 - `poll_hunyuan_job_status` reports an error when the service's reply is not a JSON object, where it used to pass the reply on.
 - `get_sketchfab_status` reports the integration as disabled when its toggle is off. With a key saved it said enabled.
+- `set_texture` uses every map a Poly Haven texture ships. Poly Haven capitalizes several map names (`Diffuse`, `AO`, `Rough`, `Displacement`) and the wiring compared them against lower-case ones, so on a texture with an ARM map the ambient occlusion never reached the base color, and a dedicated roughness or metallic map lost to the ARM channel.
+- `download_polyhaven_asset` now assigns sRGB to capitalized base-color maps as soon as they load. It set `Non-Color` first and corrected it while building the material, so the finished material was already right.
+- A dedicated AO map takes precedence over the ARM red channel in `set_texture`, as dedicated roughness and metallic maps already did.
+- `set_texture` wires each map once. It used to leave a duplicate Normal Map node and a duplicate Displacement node behind.
 
 ### Security
 
