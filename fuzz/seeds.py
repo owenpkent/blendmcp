@@ -124,6 +124,9 @@ COMMAND = [
     _cut(2, _command("execute_code", {"code": "x = '\u00e9'"})),
 ]  # fmt: skip
 
+# A whole reply that fills one 8192-byte read exactly, then junk in the next read.
+REPLY.append(b"\x00" + b'{"result": "ok"}'.ljust(8192) + b"x")
+
 # ------------------------------------------------------------------- provider ----
 
 _OK_STATUS, _UNAUTHORISED, _MISSING, _FAILED = 0, 3, 4, 5
@@ -205,6 +208,33 @@ PROVIDER = [
     _call(5, _OK_STATUS, _json({"gltf": {"url": "https://[::1"}})),
     _call(5, _UNAUTHORISED, b"{}"),
     _call(5, _OK_STATUS, b"null"),
+    # The two Hyper3D imports: the download URL the reply names must be https.
+    *[_call(6, _OK_STATUS, _json({"model_mesh": {"url": url}})) for url in _NOT_HTTPS],
+    *[
+        _call(7, _OK_STATUS, _json({"list": [{"name": "m.glb", "url": url}]}))
+        for url in _NOT_HTTPS
+    ],
+    _call(6, _OK_STATUS, _json({"model_mesh": {"url": "https://cdn.example/m.glb"}})),
+    _call(7, _OK_STATUS, _json({"list": [{"name": "m.glb", "url": "https://cdn.example/m.glb"}]})),
+    _call(7, _OK_STATUS, _json({"list": [{"name": "m.obj", "url": "https://cdn.example/m.obj"}]})),
+    _call(6, _OK_STATUS, _json({"model_mesh": None})),
+    _call(7, _OK_STATUS, _json({"list": None})),
+    _call(6, _MISSING, b"not json"),
+    _call(7, _FAILED, b""),
+]
+
+# A download that redirects (kinds 8 and up, in the order of REDIRECT_SITES). Byte 1
+# picks the redirect status; the rest is the Location header. Only an absolute https
+# URL may be followed, at every hop.
+_REDIRECT_LOCATIONS = [
+    "http://cdn.example/x", "ftp://cdn.example/x", "file:///etc/passwd", "http://127.0.0.1:9876/",
+    "http://169.254.169.254/latest/meta-data/", "javascript:alert(1)", "https://", "https://[::1",
+    "https://cdn.example/final", "/final", "//other.example/final", "", "https://cdn.example/start",
+]  # fmt: skip
+PROVIDER += [
+    bytes([8 + site, code]) + location.encode()
+    for site in range(9)
+    for code, location in enumerate(_REDIRECT_LOCATIONS)
 ]
 
 # -------------------------------------------------------------------- archive ----
@@ -261,6 +291,13 @@ ARCHIVE = [
         _listing("https://dl.polyhaven.org/file/model.gltf", {"textures/diff.png": {"url": url}})
         for url in _NOT_HTTPS
     ],
+    # The main file's name comes from the URL path: no query, and a backslash separates.
+    _listing("https://dl.polyhaven.org/file/model.gltf?token=1#frag"),
+    _listing("https://dl.polyhaven.org/file/..\\..\\evil.gltf"),
+    _listing("https://dl.polyhaven.org/file/../../evil.gltf"),
+    _listing("https://dl.polyhaven.org/file/.."),
+    _listing("https://dl.polyhaven.org/file/%2e%2e%5cevil.gltf"),
+    _listing("https://dl.polyhaven.org"),
     b"\x01" + _json({"gltf": {}}),
     b"\x01" + _json([1, 2]),
     b"\x01" + b"{",
@@ -268,7 +305,9 @@ ARCHIVE = [
 
 # ------------------------------------------------------------------------ ids ----
 
-_KIND = {"preview": 0, "download": 1, "polyhaven": 2, "rodin": 3}
+_KIND = {
+    "preview": 0, "download": 1, "polyhaven": 2, "rodin": 3, "import_fal": 4, "import_main": 5,
+}
 
 
 def _id(kind: str, ident: str) -> bytes:
@@ -281,6 +320,7 @@ IDS = [
     for ident in (
         "abc123def456", "a/b", "../x", "x?y=z", "x#frag", "@evil.example", "evil.example/",
         "x\\y", "%2e%2e", "a b", "caf\u00e9", "\u202e", "x\r\nHost: evil", "", "a" * 300, "..",
+        "3f2b8c1e-9d4a-4c1b-8f6e-1a2b3c4d5e6f", "brown_planks_03", "..\\..\\evil", "x.glb",
     )
 ]  # fmt: skip
 
@@ -370,6 +410,10 @@ VERSIONS = [
     _install(b"", "4.01", "04.1", "0", "0.0"),
     _install(b"", "9" * 40 + ".1", "4.2"),
     _install(b"", "CON", "4.2", "nul"),
+    # Around the oldest Blender the add-on loads in (3.1): both sides, then old ones only.
+    _install(b"", "2.93", "3.0", "3.1", "4.2"),
+    _install(_OURS, "2.79", "3", "3.0", "3.0.9"),
+    _install(b"", "3.0", "3.1.0"),
     _install(b"\xff\xfe" + _OURS, "4.2"),
     _install(b'"n\x80ame": "BlendMCP"', "4.2"),
     _install(b""),

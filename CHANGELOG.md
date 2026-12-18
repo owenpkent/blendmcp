@@ -36,12 +36,24 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - A multi-byte character split across two socket reads failed the whole exchange with the add-on.
 - A Hyper3D bbox mixing a float with an oversized integer raised `OverflowError` instead of the documented `ValueError`.
 - `blendmcp install-addon` treated folder names such as `-1`, `1_0` and ` 4.1` as Blender version folders.
+- `blendmcp install-addon` skips Blender folders older than 3.1, where the add-on cannot load, and refuses an explicit `--blender-version` below it. `--uninstall` still works there.
+- A reply from the add-on that is not UTF-8 fails at once with a readable error, where it used to wait for the full timeout.
+- Under `mcp` 2.x the traceback of a failing tool is written to the server log again.
+- Tool annotations corrected: `set_texture`, `download_polyhaven_asset`, `modify_object` and `set_material` are marked destructive (they delete or overwrite), and `get_blender_status` and `get_sketchfab_status` are marked open-world.
+
+- `poll_hunyuan_job_status` reports an error when the service's reply is not a JSON object, where it used to pass the reply on.
+- `get_sketchfab_status` reports the integration as disabled when its toggle is off. With a key saved it said enabled.
 
 ### Security
 
+- With the Sketchfab toggle off, a saved key no longer makes `get_blender_status` and `get_sketchfab_status` contact Sketchfab.
 - The Sketchfab preview and download commands refuse a model uid that is not a plain token. A uid such as `../..` could change the API endpoint called with the user's token, and could write the downloaded archive outside the temporary folder.
 - The Poly Haven model download skips an included file whose name, taken from the API reply, would land outside the download folder.
-- The add-on only fetches a file when the URL a Poly Haven, Hyper3D Rodin or Sketchfab reply names is an absolute https URL with a host. Before, it requested whatever the reply said (an `http://`, `file:` or other URL). A refused URL returns an error, or for a Poly Haven included file skips that file. The Hunyuan3D zip URL is unchanged: it is passed in by the caller and may be http.
+- The add-on only fetches a file when the URL a Poly Haven, Hyper3D Rodin or Sketchfab reply names is an absolute https URL with a host. Before, it requested whatever the reply said (an `http://`, `file:` or other URL). A refused URL returns an error, or for a Poly Haven included file or texture map skips that file. Redirects are followed one hop at a time and each hop must be https too.
+- The Hunyuan3D zip URL must be https (it accepted `http://`), and its archive members are checked against the extraction folder as the Sketchfab import's are.
+- The main Poly Haven model file is named from the URL path alone and must stay inside the download folder. On Windows a URL ending in `..\..\name` could write outside it.
+- A Hyper3D task or request id and a Poly Haven asset id must be plain tokens before they go into an API URL or a temporary file name.
+- A manual run of the publish workflow must start from a version tag that matches `pyproject.toml`; a run from a branch no longer builds or publishes.
 
 ## [1.4.4] - 2026-09-15
 

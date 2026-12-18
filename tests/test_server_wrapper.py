@@ -7,6 +7,7 @@ connection, so these run with no Blender and no network.
 import asyncio
 import threading
 import time
+import traceback
 
 import pytest
 
@@ -62,23 +63,32 @@ needs_annotations = pytest.mark.skipif(
 )
 
 EXPECTED = {
+    # The three status checks that make no request of their own stay local reads.
     "_READ": [
-        "get_blender_status", "get_scene_info", "get_object_info", "get_viewport_screenshot",
-        "get_polyhaven_status", "get_hyper3d_status", "get_sketchfab_status",
-        "get_hunyuan3d_status",
+        "get_scene_info", "get_object_info", "get_viewport_screenshot",
+        "get_polyhaven_status", "get_hyper3d_status", "get_hunyuan3d_status",
     ],
+    # get_blender_status and get_sketchfab_status call api.sketchfab.com/v3/me with the
+    # user's key when one is set.
     "_WEB_READ": [
+        "get_blender_status", "get_sketchfab_status",
         "get_polyhaven_categories", "search_polyhaven_assets", "search_sketchfab_models",
         "get_sketchfab_model_preview", "poll_rodin_job_status", "poll_hunyuan_job_status",
     ],
-    "_EDIT": ["add_primitive", "modify_object", "set_material", "duplicate_object", "set_texture"],
+    # destructiveHint=False means additive only, so nothing that overwrites is here.
+    "_EDIT": ["add_primitive", "duplicate_object"],
     "_WEB_EDIT": [
-        "download_polyhaven_asset", "download_sketchfab_model", "generate_hyper3d_model_via_text",
+        "download_sketchfab_model", "generate_hyper3d_model_via_text",
         "generate_hyper3d_model_via_images", "generate_hunyuan3d_model",
         "import_generated_asset", "import_generated_asset_hunyuan",
     ],
-    "_DESTRUCTIVE": ["delete_object", "batch_edit"],
-    "_WEB_DESTRUCTIVE": ["execute_blender_code"],
+    # set_texture removes a material of the same name and every slot of the object;
+    # modify_object and set_material overwrite transforms and material values.
+    "_DESTRUCTIVE": [
+        "delete_object", "batch_edit", "set_texture", "modify_object", "set_material",
+    ],
+    # download_polyhaven_asset deletes every node of the world for an HDRI.
+    "_WEB_DESTRUCTIVE": ["execute_blender_code", "download_polyhaven_asset"],
 }
 
 
@@ -207,3 +217,67 @@ def test_a_failed_call_gives_up_its_turn(monkeypatch):
     first, second = asyncio.run(two_calls())
     assert isinstance(first, Exception)
     assert not isinstance(second, Exception)
+
+
+@needs_annotations
+def test_the_status_tools_are_classified_by_the_requests_they_make():
+    # Only get_blender_status (through the add-on's Sketchfab check) and
+    # get_sketchfab_status reach out; the other three answer from the add-on's settings.
+    tools = _tools()
+    for name in ("get_blender_status", "get_sketchfab_status"):
+        hints = _hints(tools[name])
+        assert hints["readOnlyHint"] is True and hints["openWorldHint"] is True, name
+    for name in ("get_polyhaven_status", "get_hyper3d_status", "get_hunyuan3d_status"):
+        hints = _hints(tools[name])
+        assert hints["readOnlyHint"] is True and hints["openWorldHint"] is False, name
+
+
+@needs_annotations
+def test_tools_that_delete_or_overwrite_are_destructive_and_additive_ones_are_not():
+    tools = _tools()
+    for name in ("set_texture", "download_polyhaven_asset", "set_material", "modify_object"):
+        assert _hints(tools[name])["destructiveHint"] is True, name
+    assert _hints(tools["download_polyhaven_asset"])["openWorldHint"] is True
+    assert _hints(tools["set_texture"])["openWorldHint"] is False
+    for name in ("add_primitive", "duplicate_object"):
+        assert _hints(tools[name])["destructiveHint"] is False, name
+
+
+# ------------------------------------------------------- crashes are logged ----
+
+
+def test_a_crash_is_logged_with_its_traceback_before_the_tool_error(monkeypatch, caplog):
+    def fail():
+        raise RuntimeError("socket exploded")
+
+    monkeypatch.setattr(server, "get_blender_connection", fail)
+    with caplog.at_level("ERROR", logger="BlendMCPServer"):
+        with pytest.raises(Exception, match="socket"):
+            _call("get_viewport_screenshot")
+    records = [r for r in caplog.records if "get_viewport_screenshot" in r.getMessage()]
+    assert records and records[0].exc_info is not None
+    assert "Screenshot failed: socket exploded" in records[0].getMessage()
+    stack = "".join(traceback.format_exception(*records[0].exc_info))
+    assert "Traceback" in stack and "RuntimeError: socket exploded" in stack
+
+
+def test_a_tool_error_is_not_logged_again(monkeypatch, caplog):
+    local = server._new_server()  # not the real one: the tool list stays as it is
+
+    @server._one_at_a_time(local)()
+    def refuses():
+        raise server.ToolError("plain refusal")
+
+    with caplog.at_level("ERROR", logger="BlendMCPServer"), pytest.raises(Exception, match="plain"):
+        asyncio.run(local.call_tool("refuses", {}))
+    assert not [r for r in caplog.records if "refuses" in r.getMessage()]
+
+
+def test_crash_logging_never_writes_to_stdout(monkeypatch, capsys):
+    def fail():
+        raise RuntimeError("socket exploded")
+
+    monkeypatch.setattr(server, "get_blender_connection", fail)
+    with pytest.raises(Exception, match="socket"):
+        _call("get_viewport_screenshot")
+    assert capsys.readouterr().out == ""

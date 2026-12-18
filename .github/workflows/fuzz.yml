@@ -3,8 +3,9 @@ name: Fuzz
 # Coverage-guided fuzzing (Atheris) and long property-test runs (Hypothesis) of the
 # code that reads input blendmcp did not write. See docs/fuzzing.md. Fuzzing is
 # open-ended, so it runs nightly and reports through issues instead of failing
-# pull requests. A pull request that touches the harness gets a short run of every
-# target, so a target that no longer loads fails the change that broke it.
+# pull requests. A pull request that touches the harness, or the code it tests,
+# gets a short run of every target and the seed coverage check, so a target that
+# no longer loads fails the change that broke it.
 on:
   schedule:
     - cron: '17 5 * * *'
@@ -17,6 +18,9 @@ on:
   pull_request:
     paths:
       - 'fuzz/**'
+      - 'src/blendmcp/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - 'tests/test_fuzz.py'
       - 'tests/conftest.py'
       - '.github/workflows/fuzz.yml'
@@ -43,7 +47,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        run: uv sync --group fuzz
+        run: uv sync --locked --group fuzz
 
       # The evolved corpus is the point of running nightly: each run starts from
       # the last one's coverage. Every run saves under a fresh key and restores the
@@ -110,7 +114,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        run: uv sync
+        run: uv sync --locked
       - name: Property tests
         shell: bash
         env:
@@ -128,13 +132,21 @@ jobs:
           if-no-files-found: ignore
 
   # Kept apart from the jobs that run the repository's code, so those never hold
-  # a token that can write issues.
+  # a token that can write issues. Default branch only, like the coverage issue:
+  # a manual run on a feature branch fails visibly and uploads its artifact, but
+  # files nothing. One at a time, so two runs cannot both open the same issue.
   report:
     name: Report findings
     needs: [fuzz, property]
     if: >-
-      always() && github.event_name != 'pull_request' &&
-      (needs.fuzz.result == 'failure' || needs.property.result == 'failure')
+      always() &&
+      (needs.fuzz.result == 'failure' || needs.property.result == 'failure') &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    concurrency:
+      group: fuzz-report
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -154,9 +166,11 @@ jobs:
           # finding or many: crashes/<target>/.
           merge-multiple: true
 
-      # The issue names the target and the run and nothing more. The input and
-      # the log stay in the run: this repository is public, and a finding can be
-      # a security bug that is not fixed yet.
+      # The issue names the target and the run and nothing more, which keeps the
+      # input out of notifications and search. It does not keep it private: the
+      # repository is public, so anyone signed in to GitHub can read the run's
+      # log and download its artifact. Treat a nightly finding as public from the
+      # moment it is found (docs/fuzzing.md).
       - name: Open or update issues
         run: |
           shopt -s nullglob
@@ -229,7 +243,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        run: uv sync --group fuzz
+        run: uv sync --locked --group fuzz
       # Writes the table to the job summary and to fuzz/coverage-report/.
       - name: Measure
         env:

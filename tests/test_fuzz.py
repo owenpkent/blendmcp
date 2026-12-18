@@ -9,6 +9,7 @@ would take a long time to reach. See docs/fuzzing.md.
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from blendmcp import addon
-from fuzz import targets
+from fuzz import fakes, targets
 from fuzz.seeds import SEEDS, _zip
 
 NAMES = sorted(targets.TARGETS)
@@ -36,6 +37,18 @@ def test_every_target_has_seeds():
 )
 def test_seed_replays(name, index):
     targets.TARGETS[name](SEEDS[name][index])
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_target_does_not_pile_up_mock_calls(name):
+    # A mock keeps every call made on it: over a long run that is memory per input.
+    fakes.reset_fake_bpy()
+    for seed in SEEDS[name]:
+        targets.TARGETS[name](seed)
+    assert [len(m.mock_calls) for m in fakes.fake_mocks()] == [0] * len(fakes.fake_mocks())
+    # A real mapping, not a mock: a dict from the fake, or the real library's own type
+    # when `requests` was loaded first.
+    assert isinstance(addon.REQ_HEADERS, Mapping)
 
 
 def test_command_table_matches_the_addon():
@@ -158,7 +171,7 @@ def test_every_known_command_with_no_params_is_served_or_refused(kind, cuts):
 _VENDOR_KEYS = [
     "results", "uid", "name", "user", "username", "license", "label", "faceCount",
     "isDownloadable", "thumbnails", "images", "url", "width", "height", "type",
-    "download_count", "categories", "Response", "Status", "JobId",
+    "download_count", "categories", "Response", "Status", "JobId", "model_mesh", "list",
 ]  # fmt: skip
 _vendor_value = st.recursive(
     st.none() | st.booleans() | st.integers() | st.text(max_size=12)
@@ -170,7 +183,7 @@ _vendor_value = st.recursive(
 
 
 @given(
-    kind=st.integers(0, 5),
+    kind=st.integers(0, 7),
     status=st.sampled_from([200, 200, 200, 401, 404, 500]),
     payload=st.dictionaries(st.sampled_from(_VENDOR_KEYS), _vendor_value, max_size=6)
     | st.dictionaries(st.text(max_size=6), _vendor_value, max_size=25),
@@ -218,7 +231,7 @@ def test_a_polyhaven_listing_of_plain_names_stays_in_its_folder(includes, leaf):
         _any_text.map(lambda text: text.replace("\x00", "")),
         st.sampled_from(["a/b", "../x", "x?y", "x#z", "@evil.example", "x\\y", "%2e%2e", ".."]),
     ),
-    kind=st.sampled_from(["sketchfab_preview", "sketchfab_download", "polyhaven", "rodin_status"]),
+    kind=st.sampled_from(targets._ID_KINDS),
 )
 def test_an_id_never_changes_the_host_or_sends_a_token_elsewhere(ident, kind):
     targets.check_ids(kind, ident)
@@ -352,3 +365,24 @@ _HOSTILE_URLS = [
 @given(url=st.sampled_from(_HOSTILE_URLS))
 def test_a_vendor_url_that_is_not_https_is_refused_and_never_requested(url):
     targets.check_vendor_url_refused(url)
+
+
+_REDIRECT_TARGETS = _HOSTILE_URLS + [
+    "http://127.0.0.1:9876/", "http://169.254.169.254/latest/meta-data/", "http:/x", "https:x",
+    "https://cdn.example/final", "/final", "//other.example/final", "?q=1", "  http://x", "\thttp://x",
+]  # fmt: skip
+
+
+@given(
+    site=st.sampled_from(targets.REDIRECT_SITES),
+    location=st.sampled_from(_REDIRECT_TARGETS) | _any_text,
+    code=st.sampled_from([301, 302, 303, 307, 308]),
+)
+def test_a_download_follows_a_redirect_only_to_https(site, location, code):
+    targets.check_redirect(site, location, code)
+
+
+@given(ident=st.sampled_from(["../x", "a/b", "x?y", "", "x y", "a" * 200, "..\\..\\x"]))
+def test_an_id_that_is_not_a_token_is_refused_before_any_request(ident):
+    for kind in targets._ID_KINDS:
+        assert targets.run_ids(kind, ident).calls == [], kind

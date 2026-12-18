@@ -13,8 +13,11 @@ The fakes only need to make the import succeed:
   at call time, so a MagicMock is enough.
 - `mathutils` is only used inside methods, never at import.
 - `requests` ships with Blender's bundled Python, not as a project dependency.
-  addon.py uses it at import time to build a headers dict; the fuzz targets
-  replace it with a scripted fake while they run.
+  addon.py uses it at import time to build a headers dict, so that call returns a
+  real dict; the fuzz targets replace the module with a scripted fake while they run.
+
+A mock records every call made on it. `reset_fake_bpy` drops those records, so a long
+fuzz run does not grow with the number of inputs.
 """
 
 from __future__ import annotations
@@ -80,4 +83,19 @@ def install_fake_bpy() -> None:
     sys.modules["mathutils"] = mathutils
 
     if "requests" not in sys.modules:
-        sys.modules["requests"] = MagicMock(name="requests")
+        requests = MagicMock(name="requests")
+        requests.utils.default_headers = dict
+        sys.modules["requests"] = requests
+
+
+def fake_mocks() -> list[MagicMock]:
+    """The mocks that outlive a single case."""
+    bpy = sys.modules["bpy"]
+    shared = [bpy.utils, bpy.app, bpy.context, bpy.ops, bpy.data, sys.modules["mathutils"].Vector]
+    return [m for m in shared if isinstance(m, MagicMock)]
+
+
+def reset_fake_bpy() -> None:
+    """Forget the recorded calls. Configured attributes and return values stay."""
+    for shared in fake_mocks():
+        shared.reset_mock()

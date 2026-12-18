@@ -12,12 +12,14 @@ Every blendmcp MCP tool (29) and the one prompt, with parameters, return shapes 
 
 **Annotations.** Every tool carries MCP tool annotations so a client can tell a harmless call from a risky one (they are omitted on an `mcp` SDK too old to have them). The server classifies a tool by what it does:
 
-- read-only, local (`readOnlyHint`): `get_blender_status`, `get_scene_info`, `get_object_info`, `get_viewport_screenshot`, and the `get_*_status` tools.
-- read-only, open world: tools that only query an outside service (the Poly Haven and Sketchfab searches and category list, the Sketchfab preview, the Rodin and Hunyuan3D job polls).
-- edit, local (not destructive): `add_primitive`, `modify_object`, `set_material`, `duplicate_object`, `set_texture`.
-- edit, open world (not destructive): tools that download or generate an asset and add it to the scene.
-- destructive, local: `delete_object` and `batch_edit` (a batch can delete).
-- destructive, open world: `execute_blender_code`, which runs arbitrary Python.
+- read-only, local (`readOnlyHint`): `get_scene_info`, `get_object_info`, `get_viewport_screenshot`, `get_polyhaven_status`, `get_hyper3d_status`, `get_hunyuan3d_status`.
+- read-only, open world: tools that only query an outside service (the Poly Haven and Sketchfab searches and category list, the Sketchfab preview, the Rodin and Hunyuan3D job polls), plus `get_blender_status` and `get_sketchfab_status`, which check the saved Sketchfab key against Sketchfab's API while the Sketchfab toggle is on.
+- edit, local (not destructive): `add_primitive`, `duplicate_object`.
+- edit, open world (not destructive): tools that download or generate an asset and add it to the scene, except `download_polyhaven_asset`.
+- destructive, local: `delete_object`, `batch_edit` (a batch can delete), `modify_object` (it replaces the object's transform), `set_material` (it overwrites the values of a material other objects may share), and `set_texture` (it removes an existing material of the same name and clears the object's material slots).
+- destructive, open world: `execute_blender_code`, which runs arbitrary Python, and `download_polyhaven_asset`, which for an HDRI replaces every node in the world's node tree.
+
+"Destructive" follows the MCP definition: the tool can delete or overwrite something, or run arbitrary code. An edit that is not destructive only adds to the scene.
 
 ---
 
@@ -219,7 +221,7 @@ Needs **Use assets from Sketchfab** on in the sidebar and a Sketchfab API key.
 
 ### `get_sketchfab_status`
 
-No parameters. Returns a message saying whether the integration is enabled and, when a key is set, whether it is valid and the username it belongs to.
+No parameters. Returns a message saying whether the integration is enabled and, when it is and a key is set, whether the key is valid and the username it belongs to. With the toggle off it makes no request, even if a key is saved.
 
 ### `search_sketchfab_models`
 
@@ -331,7 +333,7 @@ Returns the service's status. `RUN` means in progress; `DONE` includes `ResultFi
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `name` | str | required | Name for the object in the scene |
-| `zip_file_url` | str | required | The `ResultFile3Ds` URL; must start with `http://` or `https://` |
+| `zip_file_url` | str | required | The `ResultFile3Ds` URL; must be an `https://` URL |
 
 Downloads, unzips and imports the OBJ. Returns the object's name, transform and bounding box.
 
