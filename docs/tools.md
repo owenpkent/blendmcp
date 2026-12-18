@@ -1,6 +1,6 @@
 # Tool reference
 
-Every blendmcp MCP tool (29) and the one prompt, with parameters, return shapes and notes. The source of truth is the `@mcp.tool()` functions in [`src/blendmcp/server.py`](../src/blendmcp/server.py); their docstrings are what Claude reads.
+Every blendmcp MCP tool (29) and the one prompt, with parameters, return shapes and notes. The source of truth is the `@tool(...)` functions in [`src/blendmcp/server.py`](../src/blendmcp/server.py); their docstrings are what Claude reads.
 
 **Shared conventions**
 
@@ -9,6 +9,15 @@ Every blendmcp MCP tool (29) and the one prompt, with parameters, return shapes 
 - Tools return text. Structured results are JSON strings. On failure most tools return a string starting with `Error ...`, and `execute_blender_code` returns the Python traceback. `get_viewport_screenshot` and `get_sketchfab_model_preview` raise instead, because they return an image.
 - The Poly Haven, Sketchfab, Hyper3D Rodin and Hunyuan3D tools only work when the matching toggle is on in the BlendMCP sidebar in Blender. Otherwise the add-on answers `Unknown command type`. Call the matching `get_*_status` tool first.
 - The editing tools (`add_primitive`, `modify_object`, `set_material`, `duplicate_object`) return an **object summary**: `name`, `type`, `location`, `rotation`, `scale` (rounded to 4 places), `visible`, `materials`, and for meshes `world_bounding_box` (`[[min x, y, z], [max x, y, z]]`) and `dimensions`.
+
+**Annotations.** Every tool carries MCP tool annotations so a client can tell a harmless call from a risky one (they are omitted on an `mcp` SDK too old to have them). The server classifies a tool by what it does:
+
+- read-only, local (`readOnlyHint`): `get_blender_status`, `get_scene_info`, `get_object_info`, `get_viewport_screenshot`, and the `get_*_status` tools.
+- read-only, open world: tools that only query an outside service (the Poly Haven and Sketchfab searches and category list, the Sketchfab preview, the Rodin and Hunyuan3D job polls).
+- edit, local (not destructive): `add_primitive`, `modify_object`, `set_material`, `duplicate_object`, `set_texture`.
+- edit, open world (not destructive): tools that download or generate an asset and add it to the scene.
+- destructive, local: `delete_object` and `batch_edit` (a batch can delete).
+- destructive, open world: `execute_blender_code`, which runs arbitrary Python.
 
 ---
 

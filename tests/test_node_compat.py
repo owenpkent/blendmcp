@@ -225,12 +225,13 @@ def test_set_texture_material_graph(monkeypatch, node_api, maps):
     ('1.2.9', False),
     ('1.3.0', True),
     ('1.27.2', True),
-    ('2.0.0', False),
-    ('2.1.0', False),
+    ('2.0.0', True),
+    ('2.3.0', True),
+    ('3.0.0', False),
     ('20.0.0', False),
 ])
-def test_mcp_dependency_excludes_v2(version, allowed):
-    """mcp 2.0 renamed FastMCP to MCPServer; server.py targets the v1 API."""
+def test_mcp_dependency_range(version, allowed):
+    """mcp 1.x and 2.x are supported (server.py imports either); 3.x is not."""
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     req = Requirement(re.search(r'"(mcp\[cli\][^"]*)"', text).group(1))
     assert (version in req.specifier) is allowed, f"unexpected support for mcp {version}: {req}"

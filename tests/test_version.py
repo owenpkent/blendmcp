@@ -54,7 +54,7 @@ def test_changelog_top_entry_matches_this_version():
 
 
 def test_ci_tests_the_oldest_mcp_the_package_allows():
-    floor = re.search(r'"mcp\[cli\]>=([0-9.]+),<2"', _pyproject())
+    floor = re.search(r'"mcp\[cli\]>=([0-9.]+),<3"', _pyproject())
     assert floor, "no mcp range in pyproject.toml"
     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     assert f'uv pip install "mcp[cli]=={floor.group(1)}"' in workflow

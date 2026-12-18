@@ -45,7 +45,7 @@ If you use `uvx` without a persistent install, use `uvx blendmcp@latest install-
 
 ## `No module named 'mcp.server.fastmcp'`
 
-blendmcp uses the `mcp` 1.x API, and `mcp` 2.x renamed `FastMCP`. Upgrade blendmcp to 1.4.4 or newer, which constrains `mcp` to a 1.x range, and restart your MCP client. An older cached installation may have resolved an incompatible `mcp`; `uvx blendmcp@latest` refreshes it.
+Releases before 1.4.4 only understood the `mcp` 1.x API, and `mcp` 2.x renamed `FastMCP`. Upgrade blendmcp to the latest release, which runs on both `mcp` 1.x and 2.x, and restart your MCP client. An older cached installation may have resolved an incompatible `mcp`; `uvx blendmcp@latest` refreshes it.
 
 ## Tool-specific errors
 

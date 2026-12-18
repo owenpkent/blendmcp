@@ -23,7 +23,7 @@ The add-on ships inside the package, so `blendmcp install-addon` (`src/blendmcp/
 
 ## The server (`server.py`)
 
-- `mcp = FastMCP("BlendMCP", lifespan=server_lifespan)` registers the tools with `@mcp.tool()` and one prompt with `@mcp.prompt()`. `main()` runs the server over stdio, or runs the installer when the first argument is `install-addon`.
+- `mcp = _new_server()` builds the server (`MCPServer` on `mcp` 2.x, `FastMCP` on 1.x, imported with a fallback). Tools are registered with `@tool(**_PRESET)`, which wraps each function so that calls run one at a time on a worker thread (the socket to Blender cannot interleave commands, and 2.x would otherwise run sync tools concurrently) and so that a raised error keeps its message under 2.x. The module-level names stay the plain functions. One prompt is registered with `@mcp.prompt()`. `main()` runs the server over stdio, or runs the installer when the first argument is `install-addon`.
 - The server does not connect at startup. It connects lazily on the first tool call, because some MCP clients time out a server that blocks while starting.
 - `BlendMCPConfig.from_env()` reads `BLENDER_HOST` (default `localhost`) and `BLENDER_PORT` (default `9876`). An invalid port logs a warning and falls back to the default.
 - `get_blender_connection()` returns one global `BlenderConnection`. Each time it is called with an existing connection it sends `get_polyhaven_status` as a liveness check, which also refreshes the cached Poly Haven flag that `get_polyhaven_categories` consults. If the check fails, the connection is dropped and rebuilt. If the rebuild fails it raises "Could not connect to Blender. Make sure the Blender addon is running."

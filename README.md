@@ -34,7 +34,7 @@ Full details and other clients are in [Installation](#installation) below.
 The latest release is **[1.4.4](https://github.com/owenpkent/blendmcp/releases/tag/v1.4.4)**, available on [PyPI](https://pypi.org/project/blendmcp/1.4.4/).
 
 - Poly Haven ARM textures and ambient-occlusion mixing now work on Blender 5.x.
-- Fresh installs use the supported MCP 1.x API, avoiding the `mcp.server.fastmcp` import error.
+- Fresh installs use a supported MCP API, avoiding the `mcp.server.fastmcp` import error. The server runs on both `mcp` 1.x and 2.x.
 - Material-graph regression tests cover Blender 3.x–5.x node APIs, ARM channels, dedicated-map precedence, and AO settings.
 
 Full per-version history is in [CHANGELOG.md](CHANGELOG.md).
@@ -361,7 +361,7 @@ fake node/socket APIs for Blender 3.0–3.2, 4.x, and 5.x. It checks the resulti
 material links for six texture combinations per API, including ARM channel
 routing, dedicated roughness/metallic maps, separate AO, and ARM without color.
 The MCP dependency test parses version constraints so an accidental `<20` bound
-cannot pass as `<2`.
+cannot pass as `<3`.
 
 CI runs ruff and the tests on Ubuntu and Windows with Python 3.10 and 3.13, and
 runs the suite once more against the oldest `mcp` version the package allows.
