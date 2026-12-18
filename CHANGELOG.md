@@ -46,6 +46,7 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - `download_polyhaven_asset` now assigns sRGB to capitalized base-color maps as soon as they load. It set `Non-Color` first and corrected it while building the material, so the finished material was already right.
 - A dedicated AO map takes precedence over the ARM red channel in `set_texture`, as dedicated roughness and metallic maps already did.
 - The material `download_polyhaven_asset` builds for a texture uses every map, wired as `set_texture` does. It left out the normal and displacement maps (Poly Haven names them `nor_gl`, `nor_dx` and `Displacement`) and ignored the AO and ARM maps.
+- A texture with only a DirectX normal map (`nor_dx`, for instance when `nor_gl` fails to download) is lit correctly. Its green channel was read upside down.
 - `set_texture` wires each map once. It used to leave a duplicate Normal Map node and a duplicate Displacement node behind.
 
 ### Security

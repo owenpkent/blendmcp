@@ -51,8 +51,9 @@ class FakeNode:
 class FakeNodes(list):
     """Expose real socket names and reject unavailable Blender node types."""
 
-    def __init__(self, split_types, factor_name='Fac'):
+    def __init__(self, split_types, factor_name='Fac', has_convention=False):
         super().__init__()
+        self.has_convention = has_convention
         self.layouts = {
             'ShaderNodeOutputMaterial': (['Surface', 'Displacement'], []),
             'ShaderNodeBsdfPrincipled': (
@@ -62,6 +63,7 @@ class FakeNodes(list):
             'ShaderNodeMapping': (['Vector'], ['Vector']),
             'ShaderNodeTexImage': (['Vector'], ['Color', 'Alpha']),
             'ShaderNodeNormalMap': (['Strength', 'Color'], ['Normal']),
+            'ShaderNodeVectorMath': (['Vector', 'Vector', 'Vector', 'Scale'], ['Vector', 'Value']),
             'ShaderNodeDisplacement': (
                 ['Height', 'Midlevel', 'Scale', 'Normal'], ['Displacement'],
             ),
@@ -77,6 +79,8 @@ class FakeNodes(list):
         if type not in self.layouts:
             raise RuntimeError(f"Error: Node type {type} undefined")
         node = FakeNode(type, *self.layouts[type])
+        if type == 'ShaderNodeNormalMap' and self.has_convention:
+            node.convention = 'OPENGL'  # Blender's default; the setting came in 5.1.
         self.append(node)
         return node
 
@@ -126,15 +130,17 @@ def test_raises_when_no_node_type_available():
         new_rgb_split_node(FakeNodes(set()))
 
 
-@pytest.fixture(params=['3.0', '4.x', '5.x'])
+@pytest.fixture(params=['3.0', '4.x', '5.0', '5.1'])
 def node_api(request):
     split_types = {
         '3.0': {'ShaderNodeSeparateRGB'},
         '4.x': {'ShaderNodeSeparateRGB', 'ShaderNodeSeparateColor'},
-        '5.x': {'ShaderNodeSeparateColor'},
+        '5.0': {'ShaderNodeSeparateColor'},
+        '5.1': {'ShaderNodeSeparateColor'},
     }
-    factor_name = 'Factor' if request.param == '5.x' else 'Fac'
-    return FakeNodes(split_types[request.param], factor_name), factor_name
+    factor_name = 'Factor' if request.param in ('5.0', '5.1') else 'Fac'
+    has_convention = request.param == '5.1'
+    return FakeNodes(split_types[request.param], factor_name, has_convention), factor_name
 
 
 def assert_link(source, target):
@@ -205,6 +211,26 @@ def test_set_texture_material_graph(monkeypatch, node_api, maps):
 def test_downloaded_texture_material_graph(monkeypatch, node_api, maps):
     """The material built at download time is wired like the one set_texture builds."""
     nodes, factor_name = node_api
+    result, material = download_texture(monkeypatch, nodes, maps)
+    assert result['material'] == 'stone' and result['maps'] == maps
+    assert material.use_nodes is True
+    assert_graph(nodes, factor_name, maps)
+
+
+@pytest.mark.parametrize(('missing', 'used'), [('nor_gl', 'nor_dx'), ('nor_dx', 'nor_gl')])
+def test_one_normal_map_failing_to_download_leaves_the_other(
+    monkeypatch, node_api, missing, used
+):
+    nodes, factor_name = node_api
+    maps = ['Diffuse', 'nor_dx', 'nor_gl', 'arm']
+    result, _ = download_texture(monkeypatch, nodes, maps, missing=missing)
+    got = [m for m in maps if m != missing]
+    assert used in got and result['maps'] == got
+    assert_graph(nodes, factor_name, got)
+
+
+def download_texture(monkeypatch, nodes, maps, missing=None):
+    """Run download_polyhaven_asset for `maps`; the `missing` one answers 404."""
     for leftover in ('ShaderNodeBsdfPrincipled', 'ShaderNodeOutputMaterial'):
         nodes.new(leftover)  # a new material comes with these two
     material = SimpleNamespace(
@@ -222,15 +248,13 @@ def test_downloaded_texture_material_graph(monkeypatch, node_api, maps):
         get=lambda url, **kwargs: SimpleNamespace(status_code=200, json=lambda: listing),
     ))
     monkeypatch.setattr(addon, '_https_get', lambda url, **kwargs: SimpleNamespace(
-        status_code=200, content=b'image',
+        status_code=404 if missing and missing in url else 200, content=b'image',
     ))
 
     result = addon.BlendMCPServer().download_polyhaven_asset('stone', 'textures', '1k', 'jpg')
 
     assert result.get('success') is True, result
-    assert result['material'] == 'stone' and result['maps'] == maps
-    assert material.use_nodes is True
-    assert_graph(nodes, factor_name, maps)
+    return result, material
 
 
 def map_keys(maps):
@@ -288,7 +312,23 @@ def assert_graph(nodes, factor_name, maps):
     normal_maps = [n for n in nodes if n.bl_idname == 'ShaderNodeNormalMap']
     if normal_key:
         normal_map, = normal_maps
-        assert_link(textures[normal_key].outputs['Color'], normal_map.inputs['Color'])
+        source = textures[normal_key].outputs['Color']
+        flips = [n for n in nodes if n.bl_idname == 'ShaderNodeVectorMath']
+        if nodes.has_convention:
+            assert flips == []
+            assert normal_map.convention == ('DIRECTX' if normal_key == 'dx' else 'OPENGL')
+        elif normal_key == 'dx':
+            flip, = flips
+            assert flip.operation == 'MULTIPLY_ADD'
+            assert_link(source, flip.inputs[0])
+            factor, offset = [flip.inputs[i].default_value for i in (1, 2)]
+            color = (0.25, 0.75, 1.0)
+            flipped = tuple(c * f + o for c, f, o in zip(color, factor, offset, strict=True))
+            assert flipped == (0.25, 0.25, 1.0)  # green mirrored, red and blue kept
+            source = flip.outputs[0]
+        else:
+            assert flips == []
+        assert_link(source, normal_map.inputs['Color'])
         assert_link(normal_map.outputs['Normal'], principled.inputs['Normal'])
     else:
         assert normal_maps == []

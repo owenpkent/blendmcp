@@ -134,6 +134,25 @@ def _texture_map_key(name):
     return name.split('_')[-1].split('.')[0].lower()
 
 
+def _read_as_directx(nodes, links, normal_map_node, color):
+    """Make a Normal Map node read a DirectX map; return the socket to link to it.
+
+    A DirectX map has its green channel pointing down where Blender expects up, so
+    unconverted it is lit from the wrong side. The node has a setting for that from
+    Blender 5.1 on. Before, the green channel is flipped ahead of the node.
+    """
+    if hasattr(normal_map_node, 'convention'):
+        normal_map_node.convention = 'DIRECTX'
+        return color
+    flip_green = nodes.new(type='ShaderNodeVectorMath')
+    flip_green.location = (-100, 100)
+    flip_green.operation = 'MULTIPLY_ADD'  # color * (1, -1, 1) + (0, 1, 0)
+    links.new(color, flip_green.inputs[0])
+    flip_green.inputs[1].default_value = (1.0, -1.0, 1.0)
+    flip_green.inputs[2].default_value = (0.0, 1.0, 0.0)
+    return flip_green.outputs[0]
+
+
 def _wire_texture_maps(nodes, links, output, principled, texture_nodes):
     """Connect image nodes to a material's Principled BSDF and output.
 
@@ -167,7 +186,10 @@ def _wire_texture_maps(nodes, links, output, principled, texture_nodes):
         if map_name in texture_nodes:
             normal_map_node = nodes.new(type='ShaderNodeNormalMap')
             normal_map_node.location = (100, 100)
-            links.new(texture_nodes[map_name].outputs['Color'], normal_map_node.inputs['Color'])
+            normal_color = texture_nodes[map_name].outputs['Color']
+            if map_name == 'dx':
+                normal_color = _read_as_directx(nodes, links, normal_map_node, normal_color)
+            links.new(normal_color, normal_map_node.inputs['Color'])
             links.new(normal_map_node.outputs['Normal'], principled.inputs['Normal'])
             print(f"Connected {map_name} to Normal")
             break
