@@ -4,6 +4,14 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-18
+
+[GitHub release](https://github.com/owenpkent/blendmcp/releases/tag/v1.5.0) ·
+[PyPI](https://pypi.org/project/blendmcp/1.5.0/)
+
+Support for version 2 of the `mcp` SDK, complete Poly Haven materials, and safer downloads.
+Update the add-on along with the server: most of the fixes are in the add-on.
+
 ### Added
 
 - MCP tool annotations on all 29 tools (read-only, destructive and open-world hints), so clients can tell a harmless call from a risky one. They are left off on an `mcp` SDK that predates them.
@@ -169,7 +177,8 @@ generation with Hunyuan3D and Hyper3D Rodin, Sketchfab search and download, Poly
 Haven assets (models, textures, HDRIs), and running the MCP server on a remote
 host.
 
-[Unreleased]: https://github.com/owenpkent/blendmcp/compare/v1.4.4...HEAD
+[Unreleased]: https://github.com/owenpkent/blendmcp/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/owenpkent/blendmcp/compare/v1.4.4...v1.5.0
 [1.4.4]: https://github.com/owenpkent/blendmcp/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/owenpkent/blendmcp/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/owenpkent/blendmcp/compare/v1.4.1...v1.4.2
