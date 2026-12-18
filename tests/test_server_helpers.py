@@ -79,6 +79,12 @@ def test_process_bbox_floats_normalized_to_percent_of_max():
     assert _process_bbox([1.0, 2.0, 4.0]) == [25, 50, 100]
 
 
+def test_process_bbox_rejects_an_integer_too_large_for_a_float():
+    # Found by the fuzz harness: this raised OverflowError.
+    with pytest.raises(ValueError):
+        _process_bbox([0.5, 10**400])
+
+
 def test_process_bbox_rejects_non_positive_floats():
     with pytest.raises(ValueError):
         _process_bbox([0.0, 1.0, 2.0])

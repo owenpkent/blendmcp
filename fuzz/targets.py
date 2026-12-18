@@ -321,6 +321,11 @@ def check_command(chunks) -> None:
     if not (stream.isascii() and _is_json(stream)):
         return
     sent = json.loads(stream.decode("ascii"))
+    if isinstance(sent, (int, float)) and not isinstance(sent, bool):
+        # A bare number is the one JSON value whose prefix is also a value ("33"
+        # is "3" and then "3"), so how many answers it gets depends on the cut.
+        # The server only ever sends objects, which have no such prefix.
+        return
     _expect(len(responses) == 1, f"{len(responses)} responses to one command")
     check_command_response(responses[0], sent)
     if responses[0]["status"] == "success":
@@ -528,9 +533,14 @@ _STATUS = [200, 200, 200, 401, 404, 500]
 def run_provider(kind: int, status: int, body: bytes):
     """One vendor reply, through the add-on method that reads it."""
     kind %= 5
+    requests_made = []
 
     def route(call):
-        if call.url.endswith(".png") or "thumb" in call.url:
+        # Each method makes one API request. Only the preview makes a second, for
+        # the thumbnail, at whatever URL the reply named: go by order, not by how
+        # the URL looks.
+        requests_made.append(call)
+        if len(requests_made) > 1:
             return FakeResponse(200, _PNG, {"Content-Type": "image/png"})
         return FakeResponse(status, body)
 

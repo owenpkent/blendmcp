@@ -95,6 +95,8 @@ def _command(kind, params=None, **extra) -> bytes:
 
 
 COMMAND = [
+    # A bare number cut into pieces: each piece is a JSON value of its own.
+    _cut(8, b"3" * 77),
     _cut(0, _command("get_scene_info")),
     _cut(1, _command("get_scene_info", {})),
     _cut(5, _command("add_primitive", {"primitive_type": "CUBE", "location": [0, 0, 0]})),
@@ -143,6 +145,23 @@ def _call(kind: int, status: int, body: bytes) -> bytes:
 
 
 PROVIDER = [
+    # A preview whose chosen thumbnail URL does not look like an image URL.
+    _call(
+        3,
+        _OK_STATUS,
+        _json(
+            {
+                "name": "Chair",
+                "user": {"username": "someone"},
+                "thumbnails": {
+                    "images": [
+                        {"url": "https://cdn.example/small.png", "width": 200},
+                        {"url": "htg", "width": 640},
+                    ]
+                },
+            }
+        ),
+    ),
     _call(0, _OK_STATUS, _json({"metal": 3, "wood": 9})),
     _call(0, _OK_STATUS, _json([])),
     _call(0, _MISSING, b"Not found"),
@@ -291,6 +310,7 @@ ARGS = [
     b"[10, 20, 30]",
     b"[0, 1, 2]",
     b"[1e999, 1.0, 2.0]",
+    b"[0.5, 1" + b"0" * 400 + b"]",  # an integer too large for a float
     b"[0.0, 1.0, 2.0]",
     b"[]",
     b'["1.4.4", [1, 4, 4]]',

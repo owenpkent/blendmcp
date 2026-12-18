@@ -89,8 +89,14 @@ The harness was written on 2026-12-17. Fixed in the same change, each with a uni
 - `download_sketchfab_model` and `get_sketchfab_model_preview` put the model uid into the API URL as given, so a uid of `../..` or `x?y=1` changed which endpoint was called with the user's token. The download also wrote the archive to `{temp_dir}/{uid}.zip`, so a uid with enough `../` wrote it outside the temporary folder. Both now refuse a uid that is not a plain token before any request (`_is_sketchfab_uid` in `addon.py`).
 - `download_polyhaven_asset` joined every key of a model's `include` listing onto the temporary folder. A key such as `../../x` or an absolute path, which the vendor's reply controls, wrote outside the folder. Such a file is now skipped (`_path_inside` in `addon.py`).
 
+The first Atheris run, on the pull request that added the harness, found one more bug and two harness faults:
+
+- `_process_bbox` raised `OverflowError` for a bbox mixing a float with an integer too large for a float. It now raises `ValueError` (`server.py`).
+- The `command` oracle expected one answer per JSON value, but a bare number cut into pieces is several values (`33` is `3` and then `3`). The oracle now leaves bare numbers out; the server only sends objects.
+- The `provider` sandbox picked the thumbnail request by how its URL looked, so a thumbnail URL of `htg` got the API reply instead of the image. It now goes by request order.
+
 ## Open findings
 
 None. A finding whose fix has to wait is listed here with its `xfail(strict=True)` test.
 
-Observations that are not asserted, because the intended behavior is unclear: a stream with two JSON commands in one read is never answered, since the add-on's buffer only clears when it parses as a single value; `target_size` of zero or less is passed through and scales the model to nothing or inside out; `_process_bbox` returns an all-int list of any length or sign unchanged.
+Observations that are not asserted, because the intended behavior is unclear: the add-on requests whatever URL a vendor's reply names (a Sketchfab thumbnail or download URL, a Poly Haven file URL) without checking that it is https; a stream with two JSON commands in one read is never answered, since the add-on's buffer only clears when it parses as a single value; `target_size` of zero or less is passed through and scales the model to nothing or inside out; `_process_bbox` returns an all-int list of any length or sign unchanged.

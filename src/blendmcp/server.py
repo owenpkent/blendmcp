@@ -1190,7 +1190,10 @@ def _process_bbox(original_bbox: list[float] | list[int] | None) -> list[int] | 
         return original_bbox
     if any(i<=0 for i in original_bbox):
         raise ValueError("Incorrect number range: bbox must be bigger than zero!")
-    return [int(float(i) / max(original_bbox) * 100) for i in original_bbox] if original_bbox else None
+    try:
+        return [int(float(i) / max(original_bbox) * 100) for i in original_bbox] if original_bbox else None
+    except OverflowError:  # an integer too large for a float
+        raise ValueError("Incorrect number range: bbox value is too large!") from None
 
 @mcp.tool()
 def generate_hyper3d_model_via_text(

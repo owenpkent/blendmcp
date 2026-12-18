@@ -27,6 +27,7 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - A colour with a `NaN` component was accepted, and a `null`, a nested list or an oversized integer raised the wrong exception type instead of the documented `ValueError`.
 - An add-on reporting a shorter version (`[1, 4]`) was told it was out of date against server `1.4.0`.
 - A multi-byte character split across two socket reads failed the whole exchange with the add-on.
+- A Hyper3D bbox mixing a float with an oversized integer raised `OverflowError` instead of the documented `ValueError`.
 - `blendmcp install-addon` treated folder names such as `-1`, `1_0` and ` 4.1` as Blender version folders.
 
 ### Security
