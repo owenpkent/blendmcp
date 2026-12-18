@@ -1313,6 +1313,7 @@ class BlendMCPServer:
                                     print(f"Failed to download included file: {include_path}")
 
                         # Import the model into Blender
+                        images_before = set(bpy.data.images)
                         if file_format == "gltf" or file_format == "glb":
                             bpy.ops.import_scene.gltf(filepath=main_file_path)
                         elif file_format == "fbx":
@@ -1330,6 +1331,15 @@ class BlendMCPServer:
                                     bpy.context.collection.objects.link(obj)
                         else:
                             return {"error": f"Unsupported model format: {file_format}"}
+
+                        # Pack the model's textures before their folder is deleted. The
+                        # glTF importer does it itself; FBX and .blend keep only paths.
+                        for image in set(bpy.data.images) - images_before:
+                            if image.source == 'FILE' and not image.packed_file:
+                                try:
+                                    image.pack()
+                                except RuntimeError as e:
+                                    print(f"Could not pack {image.name}: {e}")
 
                         # Get the names of imported objects
                         imported_objects = [obj.name for obj in bpy.context.selected_objects]

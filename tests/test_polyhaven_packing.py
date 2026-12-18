@@ -74,3 +74,45 @@ def test_an_hdri_blender_cannot_read_leaves_the_world_alone(monkeypatch, tmp_pat
     assert "cannot read image" in result["error"]
     assert blender.worlds.mock_calls == []
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("file_format", ["gltf", "fbx", "blend"])
+def test_a_models_textures_are_packed_before_its_folder_is_deleted(
+    monkeypatch, tmp_path, blender, file_format
+):
+    """Only the images the import brought in are packed, and only those not packed yet."""
+    mine = FakeImage(tmp_path / "mine.png")  # already in the scene, and its file is missing
+    blender.images.append(mine)
+
+    def importer(path, *args, **kwargs):
+        image = blender.images.load(Path(path).parent / "textures" / "diff.png")
+        if file_format == "gltf":
+            image.pack()
+            image.pack = MagicMock(side_effect=AssertionError("packed twice"))
+        library = MagicMock()  # only the .blend import uses the return value
+        library.__enter__.return_value = (SimpleNamespace(objects=[]), SimpleNamespace())
+        return library
+
+    addon.bpy.ops.import_scene.gltf.side_effect = lambda filepath: importer(filepath)
+    addon.bpy.ops.import_scene.fbx.side_effect = lambda filepath: importer(filepath)
+    blender.libraries.load.side_effect = importer
+    include = {"textures/diff.png": {"url": "https://dl.example/diff.png"}}
+    info = {"url": f"https://dl.example/vase.{file_format}", "include": include}
+    listing = {file_format: {"1k": {file_format: info}}}
+
+    result = _download(monkeypatch, listing, "vase", "models", "1k", file_format)
+
+    assert result.get("success") is True, result
+    assert mine.packed_file is None
+    assert blender.images[1].packed_file == b"data of https://dl.example/diff.png"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_texture_that_cannot_be_packed_does_not_fail_the_import(monkeypatch, tmp_path, blender):
+    addon.bpy.ops.import_scene.fbx.side_effect = lambda filepath: blender.images.load(
+        Path(filepath).parent / "missing.png"
+    )
+    listing = {"fbx": {"1k": {"fbx": {"url": "https://dl.example/vase.fbx"}}}}
+    result = _download(monkeypatch, listing, "vase", "models", "1k", "fbx")
+    assert result.get("success") is True, result
+    assert list(tmp_path.iterdir()) == []
