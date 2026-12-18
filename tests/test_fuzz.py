@@ -170,7 +170,7 @@ _vendor_value = st.recursive(
 
 
 @given(
-    kind=st.integers(0, 4),
+    kind=st.integers(0, 5),
     status=st.sampled_from([200, 200, 200, 401, 404, 500]),
     payload=st.dictionaries(st.sampled_from(_VENDOR_KEYS), _vendor_value, max_size=6)
     | st.dictionaries(st.text(max_size=6), _vendor_value, max_size=25),
@@ -340,3 +340,15 @@ def test_a_model_uid_cannot_write_outside_the_unpack_folder(uid):
 )
 def test_a_polyhaven_include_path_cannot_leave_the_download_folder(path):
     targets.check_polyhaven_include_strict(path)
+
+
+_HOSTILE_URLS = [
+    "http://cdn.example/x.zip", "ftp://cdn.example/x.zip", "file:///etc/passwd",
+    "cdn.example/x.zip", "//cdn.example/x.zip", "javascript:alert(1)", "", "https://",
+    "https://[::1", "HTTP://cdn.example/x",
+]  # fmt: skip
+
+
+@given(url=st.sampled_from(_HOSTILE_URLS))
+def test_a_vendor_url_that_is_not_https_is_refused_and_never_requested(url):
+    targets.check_vendor_url_refused(url)

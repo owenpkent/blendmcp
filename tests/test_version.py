@@ -53,6 +53,17 @@ def test_changelog_top_entry_matches_this_version():
     assert _top_released_changelog_version() == _version_from_pyproject()
 
 
+def test_declared_minimum_blender_can_run_the_addon_source():
+    # addon.py uses `match` statements, which need Python 3.10. Blender 3.0 ships
+    # Python 3.9 (the file would not even load there); 3.1 is the first with 3.10.
+    text = (ROOT / "src" / "blendmcp" / "addon.py").read_text(encoding="utf-8")
+    declared = re.search(r'"blender":\s*\((\d+),\s*(\d+),\s*(\d+)\)', text)
+    assert declared, 'no bl_info["blender"] in addon.py'
+    minimum = tuple(int(part) for part in declared.groups())
+    if re.search(r"^\s*match\s+\S.*:\s*$", text, re.MULTILINE):
+        assert minimum >= (3, 1, 0)
+
+
 def test_ci_tests_the_oldest_mcp_the_package_allows():
     floor = re.search(r'"mcp\[cli\]>=([0-9.]+),<3"', _pyproject())
     assert floor, "no mcp range in pyproject.toml"

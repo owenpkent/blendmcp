@@ -76,3 +76,39 @@ def test_a_sibling_folder_sharing_the_prefix_is_refused(tmp_path):
     base.mkdir()
     (tmp_path / "dl-evil").mkdir()
     assert addon._path_inside(str(base), "../dl-evil/x.bin") is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://dl.polyhaven.org/file/model.gltf",
+        "https://cdn.example/a.zip?token=abc",
+        "HTTPS://CDN.EXAMPLE/x",
+        "https://[::1]:8443/x",
+    ],
+)
+def test_an_absolute_https_url_with_a_host_is_accepted(url):
+    assert addon._is_https_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://cdn.example/x.zip",
+        "ftp://cdn.example/x.zip",
+        "file:///etc/passwd",
+        "cdn.example/x.zip",
+        "//cdn.example/x.zip",
+        "javascript:alert(1)",
+        "",
+        "https://",
+        "https:///path",
+        "https://[::1",
+        None,
+        123,
+        b"https://cdn.example/x",
+        ["https://cdn.example/x"],
+    ],
+)
+def test_anything_else_is_not_an_https_url(url):
+    assert not addon._is_https_url(url)

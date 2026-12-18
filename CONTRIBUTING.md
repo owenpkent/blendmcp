@@ -1,6 +1,6 @@
 # Contributing to blendmcp
 
-Thanks for helping out. blendmcp is a telemetry-free fork of [blender-mcp](https://github.com/ahujasid/blender-mcp). A good contribution keeps the server and the Blender add-on working together, works on the Blender versions the add-on claims to support (3.0 and newer), and adds no usage reporting.
+Thanks for helping out. blendmcp is a telemetry-free fork of [blender-mcp](https://github.com/ahujasid/blender-mcp). A good contribution keeps the server and the Blender add-on working together, works on the Blender versions the add-on claims to support (3.1 and newer), and adds no usage reporting.
 
 ## Getting set up
 

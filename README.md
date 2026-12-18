@@ -113,7 +113,7 @@ The system consists of two main components:
 
 ### Prerequisites
 
-- Blender 3.0 or newer (live verification on 4.5.9 LTS and 5.2.2; the 3.0–3.2 shader-node fallback is covered by unit tests)
+- Blender 3.1 or newer (live verification on 4.5.9 LTS and 5.2.2; the 3.1–3.2 shader-node fallback is covered by unit tests)
 - Python 3.10 or newer
 - uv package manager: 
 
