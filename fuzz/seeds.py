@@ -343,6 +343,8 @@ BOUNDS = [
     _floats(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0),
     _floats(3.0, 3.0, 3.0, 2.0),
     _floats(1e-200, 1e-200, 1e-200, 1e200, 1e200, 1e200, 1.0),
+    # The largest float as the target: size times factor rounds up to infinity.
+    _floats(0.0, 0.0, 0.0, 2.5745249310524458e266, 0.0, 0.0, 1.7976931348623157e308),
     _floats(float("nan"), 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
     _floats(float("inf"), 0.0, 0.0, float("-inf"), 1.0, 1.0, 1.0),
     _floats(2.0),

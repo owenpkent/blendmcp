@@ -261,6 +261,15 @@ def test_size_helpers_do_not_raise_on_any_float(corners, target):
     targets.check_bounds(corners, target)
 
 
+@pytest.mark.parametrize("off", [0.5, 1.001, 2.0])
+def test_the_size_oracle_still_notices_a_wrong_factor(monkeypatch, off):
+    right = addon._normalization_scale
+    monkeypatch.setattr(addon, "_normalization_scale", lambda *sizes: right(*sizes) * off)
+    for target in (2.0, 1.7976931348623157e308):
+        with pytest.raises(targets.OracleFailure):
+            targets.check_bounds([(0.0, 0.0, 0.0), (4.0, 1.0, 1.0)], target)
+
+
 _color_item = st.one_of(
     st.floats(allow_nan=True, allow_infinity=True),
     st.integers(-5, 5),
