@@ -1,16 +1,59 @@
 # Changelog
 
-All notable changes to blendmcp are recorded here. blendmcp is a telemetry-free
-fork of [blender-mcp](https://github.com/ahujasid/blender-mcp); the entries below
-cover the fork's own releases. Versions are published on
-[PyPI](https://pypi.org/project/blendmcp/).
+All notable changes to blendmcp are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org/). blendmcp is a telemetry-free fork of [blender-mcp](https://github.com/ahujasid/blender-mcp); the entries below cover the fork's own releases. Versions are published on [PyPI](https://pypi.org/project/blendmcp/).
 
-## 1.4.4
+## [Unreleased]
+
+### Added
+
+- Ruff linting (`uv run ruff check .`: line length 100, rules `E,F,W,I,UP,B`, target Python 3.10), run in CI before the tests. `ruff format` is not enforced.
+- CI runs on Windows as well as Ubuntu, and on Python 3.13. The matrix is now Ubuntu and Windows with Python 3.10 and 3.13 (it was Ubuntu only, with 3.10, 3.11 and 3.12).
+- An `oldest-mcp` CI job that runs the test suite against the lowest `mcp` version the package allows.
+- A release tag check: the publish workflow stops if the release tag does not equal `v` plus the version in `pyproject.toml`.
+- Contributor documentation and templates: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CLAUDE.md`, a pull request template, and bug report and feature request issue templates.
+- Reference documentation in `docs/`: `architecture.md`, `tools.md` (every tool and the prompt), and `troubleshooting.md` (moved and expanded from the README).
+- `examples/claude_desktop_config.json`, a ready-to-paste MCP client config.
+- A threat model section in `SECURITY.md`.
+- A fuzz harness in `fuzz/` for the input blendmcp reads but did not write (the add-on's replies, incoming commands, vendor API replies, downloaded archives, ids and paths), with seeds replayed and Hypothesis property tests run on every pull request, and a nightly `fuzz` workflow that runs each target under Atheris. See `docs/fuzzing.md`.
+
+### Changed
+
+- `docs/releasing.md` covers the lint step, the two places the version is edited (`pyproject.toml` and `bl_info["version"]` in `src/blendmcp/addon.py`), the committed `uv.lock`, and the tag check. A test keeps those, `__version__` and the top released changelog entry in agreement.
+- The README links the new documentation and its Development section shows the lint and test commands.
+- The changelog now follows the Keep a Changelog format.
+
+### Fixed
+
+- A colour with a `NaN` component was accepted, and a `null`, a nested list or an oversized integer raised the wrong exception type instead of the documented `ValueError`.
+- An add-on reporting a shorter version (`[1, 4]`) was told it was out of date against server `1.4.0`.
+- A multi-byte character split across two socket reads failed the whole exchange with the add-on.
+- A Hyper3D bbox mixing a float with an oversized integer raised `OverflowError` instead of the documented `ValueError`.
+- `blendmcp install-addon` treated folder names such as `-1`, `1_0` and ` 4.1` as Blender version folders.
+
+### Security
+
+- The Sketchfab preview and download commands refuse a model uid that is not a plain token. A uid such as `../..` could change the API endpoint called with the user's token, and could write the downloaded archive outside the temporary folder.
+- The Poly Haven model download skips an included file whose name, taken from the API reply, would land outside the download folder.
+
+## [1.4.4] - 2026-09-15
 
 [GitHub release](https://github.com/owenpkent/blendmcp/releases/tag/v1.4.4) ·
 [PyPI](https://pypi.org/project/blendmcp/1.4.4/)
 
 Blender 5 support, and a fix for fresh installs.
+
+### Added
+
+- Verified against Blender 4.5.9 LTS and 5.2.2: add-on registration, the scene
+  and object tools, primitives, materials, batch edits, viewport screenshots,
+  and the Poly Haven HDRI, texture, and model pipelines.
+- Added behavioral material-graph tests across simulated Blender 3.x–5.x node
+  APIs for ARM channels, dedicated roughness/metallic map precedence, AO mixing,
+  and ARM without a base-color map. The dependency test now parses the MCP
+  requirement and checks allowed and excluded versions. All 99 tests pass;
+  CI passes on Python 3.10, 3.11, and 3.12.
+
+### Fixed
 
 - Fixed `set_texture` on Blender 5.x. The add-on built its ARM (ambient
   occlusion / roughness / metallic) channel split with `ShaderNodeSeparateRGB`,
@@ -22,18 +65,17 @@ Blender 5 support, and a fix for fresh installs.
 - Constrained the `mcp` dependency to `<2`. mcp 2.0 renamed `FastMCP` to
   `MCPServer`; the server targets the v1 API, so a fresh `uvx blendmcp` resolved
   mcp 2.x and crashed on import with `No module named 'mcp.server.fastmcp'`.
-- Verified against Blender 4.5.9 LTS and 5.2.2: add-on registration, the scene
-  and object tools, primitives, materials, batch edits, viewport screenshots,
-  and the Poly Haven HDRI, texture, and model pipelines.
-- Added behavioral material-graph tests across simulated Blender 3.x–5.x node
-  APIs for ARM channels, dedicated roughness/metallic map precedence, AO mixing,
-  and ARM without a base-color map. The dependency test now parses the MCP
-  requirement and checks allowed and excluded versions. All 99 tests pass;
-  CI passes on Python 3.10, 3.11, and 3.12.
 
-## 1.4.3
+## [1.4.3] - 2026-06-15
 
 Security and dependency maintenance. No changes to tool behavior.
+
+### Added
+
+- Added a security policy (`SECURITY.md`) and Dependabot configuration for
+  weekly dependency and action updates.
+
+### Security
 
 - Updated dependencies to current releases, picking up upstream security fixes
   (`mcp`, `starlette`, `h11`, `idna`, `pygments`, `python-dotenv`). The server
@@ -44,29 +86,38 @@ Security and dependency maintenance. No changes to tool behavior.
 - Hardened the GitHub Actions workflows: pinned actions to commit SHAs, dropped
   persisted credentials on checkout, and scoped `GITHUB_TOKEN` to least
   privilege.
-- Added a security policy (`SECURITY.md`) and Dependabot configuration for
-  weekly dependency and action updates.
 
-## 1.4.2
+## [1.4.2] - 2026-06-15
+
+No changes to tool behavior.
+
+### Changed
 
 - Renamed the Python import module to `blendmcp` (`import blendmcp`). The project
   is now uniformly `blendmcp` / BlendMCP across the PyPI package, the CLI command,
   the GitHub repo, the import module, and the Blender add-on.
+
+### Fixed
+
 - `blendmcp install-addon` now removes the older `mcpblender_addon.py` (shipped in
   1.4.1) when it installs, so upgrading does not leave two add-ons enabled.
-- No changes to tool behavior.
 
-## 1.4.1
+## [1.4.1] - 2026-06-15
+
+No changes to tool behavior.
+
+### Changed
 
 - Renamed the user-facing Blender add-on and MCP server to **BlendMCP** to match
   the `blendmcp` package and command.
 - Documentation refresh: PyPI/Python/license/CI badges, a quick start, and
   troubleshooting that points at `get_blender_status` first.
-- No changes to tool behavior.
 
-## 1.4.0
+## [1.4.0] - 2026-06-15
 
 First release of the fork on PyPI.
+
+### Added
 
 - Structured editing tools: `add_primitive`, `modify_object`, `set_material`,
   `duplicate_object`, and `delete_object`. Each returns the affected object's
@@ -80,9 +131,19 @@ First release of the fork on PyPI.
   and surfaces the full Python traceback when the code fails.
 - The add-on ships inside the package and installs with `blendmcp install-addon`,
   keeping it on the same version as the server.
+
+### Security
+
 - Removed all telemetry/data-collection code; the fork sends no usage data.
 
 Inherited from the original blender-mcp: viewport screenshots, 3D model
 generation with Hunyuan3D and Hyper3D Rodin, Sketchfab search and download, Poly
 Haven assets (models, textures, HDRIs), and running the MCP server on a remote
 host.
+
+[Unreleased]: https://github.com/owenpkent/blendmcp/compare/v1.4.4...HEAD
+[1.4.4]: https://github.com/owenpkent/blendmcp/compare/v1.4.3...v1.4.4
+[1.4.3]: https://github.com/owenpkent/blendmcp/compare/v1.4.2...v1.4.3
+[1.4.2]: https://github.com/owenpkent/blendmcp/compare/v1.4.1...v1.4.2
+[1.4.1]: https://github.com/owenpkent/blendmcp/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/owenpkent/blendmcp/releases/tag/v1.4.0

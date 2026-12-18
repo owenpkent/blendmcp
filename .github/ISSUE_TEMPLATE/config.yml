@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and connection help
+    url: https://github.com/owenpkent/blendmcp/blob/main/docs/troubleshooting.md
+    about: Most "it will not connect" problems are answered here.
+  - name: Report a security vulnerability
+    url: https://github.com/owenpkent/blendmcp/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue. See SECURITY.md.

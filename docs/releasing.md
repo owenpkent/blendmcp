@@ -7,15 +7,22 @@ as the `dist` artifact, and uploads them to PyPI using Trusted Publishing in the
 
 ## Prepare the version
 
-1. Update `version` in [pyproject.toml](../pyproject.toml) and `bl_info["version"]`
-   in [addon.py](../src/blendmcp/addon.py). The installer tests check that they match.
-2. Run `uv lock` to update the package version in `uv.lock`.
-3. Update [CHANGELOG.md](../CHANGELOG.md) and the release links, upgrade examples,
-   and validation notes in [README.md](../README.md).
+1. Update the version in both places: `version` in
+   [pyproject.toml](../pyproject.toml) and `bl_info["version"]` in
+   [addon.py](../src/blendmcp/addon.py). `__version__` in
+   [`src/blendmcp/__init__.py`](../src/blendmcp/__init__.py) is read from the
+   package metadata, so it follows `pyproject.toml`. A test keeps all of them
+   in agreement with each other and with the top released
+   [CHANGELOG.md](../CHANGELOG.md) entry.
+2. Run `uv lock` to update the package version in `uv.lock`, which is committed.
+3. Update [CHANGELOG.md](../CHANGELOG.md): move the `[Unreleased]` notes under a
+   new `## [X.Y.Z] - YYYY-MM-DD` heading. Update the release links, upgrade
+   examples, and validation notes in [README.md](../README.md).
 4. Validate the changes and build the distributions:
 
    ```bash
    uv sync --locked --group dev
+   uv run --locked ruff check .
    uv run --locked pytest -q
    uv build
    ```
@@ -24,7 +31,9 @@ as the `dist` artifact, and uploads them to PyPI using Trusted Publishing in the
    `blendmcp/addon.py`. Add-on changes also need a smoke test in the affected
    Blender versions; the unit tests use fakes for `bpy`.
 5. Merge the changes and wait for the `tests` workflow on that `main` commit to
-   pass on Python 3.10, 3.11, and 3.12.
+   pass. It runs ruff and pytest on Ubuntu and Windows with Python 3.10 and 3.13,
+   and runs the suite against the lowest allowed `mcp` version in the
+   `oldest-mcp` job.
 
 ## Publish the release
 
@@ -47,7 +56,10 @@ gh release create "v${release_version}" \
   --latest
 ```
 
-This creates the tag if needed and publishes the release immediately. Find the
+This creates the tag if needed and publishes the release immediately. The
+workflow first checks that the tag equals `v` plus the version in
+`pyproject.toml` and stops if it does not, so a mistyped tag cannot publish the
+wrong version. Find the
 resulting workflow run and confirm its `headSha` matches `release_commit`:
 
 ```bash

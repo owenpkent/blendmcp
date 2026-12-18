@@ -1,0 +1,7 @@
+{
+  "files": {
+    "src/blendmcp/addon.py": {"targets": ["command", "provider", "archive", "ids", "bounds"], "minLineCoverage": 28},
+    "src/blendmcp/server.py": {"targets": ["reply", "args"], "minLineCoverage": 22},
+    "src/blendmcp/install_addon.py": {"targets": ["versions"], "minLineCoverage": 46}
+  }
+}

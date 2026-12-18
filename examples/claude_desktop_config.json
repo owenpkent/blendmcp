@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "blendmcp": {
+      "command": "uvx",
+      "args": ["blendmcp"]
+    }
+  }
+}

@@ -1,0 +1,308 @@
+name: Fuzz
+
+# Coverage-guided fuzzing (Atheris) and long property-test runs (Hypothesis) of the
+# code that reads input blendmcp did not write. See docs/fuzzing.md. Fuzzing is
+# open-ended, so it runs nightly and reports through issues instead of failing
+# pull requests. A pull request that touches the harness gets a short run of every
+# target, so a target that no longer loads fails the change that broke it.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to fuzz each target
+        type: number
+        default: 10
+  pull_request:
+    paths:
+      - 'fuzz/**'
+      - 'tests/test_fuzz.py'
+      - 'tests/conftest.py'
+      - '.github/workflows/fuzz.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # Expressions have no arithmetic, so this is a ceiling. The budget itself is
+    # capped to fit under it in the Fuzz step.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [reply, command, provider, archive, ids, bounds, args, versions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --group fuzz
+
+      # The evolved corpus is the point of running nightly: each run starts from
+      # the last one's coverage. Every run saves under a fresh key and restores the
+      # newest one for this target. Pull requests neither read nor write it.
+      - name: Restore corpus
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/.corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Fuzz
+        # Explicit, so the step runs with pipefail and a crash fails it through tee.
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          MINUTES: ${{ inputs.minutes || 10 }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "$MINUTES" in '' | *[!0-9]*) MINUTES=10 ;; esac
+          minutes=$(( MINUTES > 60 ? 60 : MINUTES ))
+          seconds=$(( minutes * 60 ))
+          if [ "$EVENT" = pull_request ]; then seconds=45; fi
+          export FUZZ_SECONDS=$seconds
+          mkdir -p "fuzz/crashes/$TARGET"
+          uv run --group fuzz python -m fuzz "$TARGET" 2>&1 | tee "fuzz/crashes/$TARGET/fuzz.log"
+
+      # Save even when the fuzzer found a crash, so the run's coverage is kept.
+      - name: Save corpus
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/.corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: Upload crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          # The directory above the target's, so the zip holds <target>/crash-*
+          # and the report job can read the target from the path.
+          path: fuzz/crashes
+          if-no-files-found: ignore
+
+  # The same oracles driven by Hypothesis with many more examples than a pull
+  # request gets, drawn at random. On Windows too: Atheris has no Windows build,
+  # and the path checks are where the two systems differ most.
+  property:
+    name: Property tests (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync
+      - name: Property tests
+        shell: bash
+        env:
+          HYPOTHESIS_PROFILE: nightly
+          NAME: property-${{ matrix.os }}
+        run: |
+          mkdir -p "fuzz/crashes/$NAME"
+          uv run pytest tests/test_fuzz.py -q 2>&1 | tee "fuzz/crashes/$NAME/fuzz.log"
+      - name: Upload log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-property-${{ matrix.os }}
+          path: fuzz/crashes
+          if-no-files-found: ignore
+
+  # Kept apart from the jobs that run the repository's code, so those never hold
+  # a token that can write issues.
+  report:
+    name: Report findings
+    needs: [fuzz, property]
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      (needs.fuzz.result == 'failure' || needs.property.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Download findings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fuzz-crash-*
+          path: crashes
+          # With exactly one match the action extracts straight into path and adds
+          # no per-artifact folder, so the layout has to be the same for one
+          # finding or many: crashes/<target>/.
+          merge-multiple: true
+
+      # The issue names the target and the run and nothing more. The input and
+      # the log stay in the run: this repository is public, and a finding can be
+      # a security bug that is not fixed yet.
+      - name: Open or update issues
+        run: |
+          shopt -s nullglob
+          for dir in crashes/*/; do
+            dir="${dir%/}"
+            target="${dir#crashes/}"
+            inputs=("$dir"/crash-* "$dir"/oom-* "$dir"/timeout-* "$dir"/slow-unit-*)
+            case "$target" in
+              property-*)
+                title="Property tests failed: ${target#property-}"
+                {
+                  echo "The nightly property tests in \`tests/test_fuzz.py\` failed on \`${target#property-}\`."
+                  echo
+                  echo "Run: $RUN_URL (artifact \`fuzz-crash-$target\` holds the log, which ends with the failing example)."
+                  echo
+                  echo "Reproduce with \`HYPOTHESIS_PROFILE=nightly uv run pytest tests/test_fuzz.py\`."
+                } > body.md
+                ;;
+              *)
+                if [ ${#inputs[@]} -eq 0 ]; then
+                  # No input file, but the fuzz step ran (it wrote the log) and
+                  # failed, so the target itself is broken: for example it no
+                  # longer loads. No log means install or checkout failed, which
+                  # the failed job in the run shows.
+                  [ -f "$dir/fuzz.log" ] || continue
+                  title="Fuzz target broken: $target"
+                  {
+                    echo "The nightly fuzz run could not fuzz the \`$target\` target: it failed without a failing input."
+                    echo
+                    echo "Run: $RUN_URL (artifact \`fuzz-crash-$target\` holds the log)."
+                    echo
+                    echo "Reproduce with \`uv run python -m fuzz replay $target\`."
+                  } > body.md
+                else
+                  title="Fuzz finding: $target"
+                  first="$(basename "${inputs[0]}")"
+                  {
+                    echo "The nightly fuzz run found an input that makes the \`$target\` target fail."
+                    echo
+                    echo "Run: $RUN_URL (artifact \`fuzz-crash-$target\`, file \`$first\`, $(wc -c < "${inputs[0]}") bytes)."
+                    echo
+                    echo "Download the artifact and reproduce with \`uv run python -m fuzz replay $target $first\`."
+                    echo "When it is fixed, add the input to \`fuzz/seeds.py\` and to a unit test (docs/fuzzing.md)."
+                  } > body.md
+                fi
+                ;;
+            esac
+            number=$(gh issue list --state open --search "\"$title\" in:title" \
+              --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body-file body.md
+            else
+              gh issue create --title "$title" --body-file body.md
+            fi
+          done
+
+  # Line coverage of the parser modules from a replay of the committed seeds,
+  # against the minimums in fuzz/coverage.json. On a pull request a module under
+  # its minimum fails the job. Nightly it reports through the issue job below,
+  # which never runs the repository's code.
+  coverage:
+    name: Measure seed coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --group fuzz
+      # Writes the table to the job summary and to fuzz/coverage-report/.
+      - name: Measure
+        env:
+          CHECK: ${{ github.event_name == 'pull_request' && '--check' || '' }}
+        run: uv run --group fuzz python -m fuzz coverage $CHECK
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-coverage
+          path: fuzz/coverage-report/fuzz-coverage.*
+          if-no-files-found: ignore
+
+  # Opens or updates "Fuzz coverage below threshold" while any module is under its
+  # minimum, and closes it when none is. Default branch only: the issue is shared
+  # by the repository, so a manual run on a feature branch reports and uploads the
+  # artifact but leaves the issue alone.
+  coverage-issue:
+    name: Coverage issue
+    needs: coverage
+    if: >-
+      always() && needs.coverage.result == 'success' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: Fuzz coverage below threshold
+      LABEL: fuzz-coverage
+    steps:
+      - name: Download report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fuzz-coverage
+          path: report
+
+      - name: Open, update or close the issue
+        run: |
+          gh label create "$LABEL" --description "A module is under its fuzz seed coverage minimum" \
+            --color D93F0B 2>/dev/null || true
+          number=$(gh issue list --state open --label "$LABEL" --json number --jq '.[0].number // empty')
+          files=$(jq -r '.below | sort | join(",")' report/fuzz-coverage.json)
+          if [ -z "$files" ]; then
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body "Every module is back at or above its minimum in $RUN_URL. Closing."
+              gh issue close "$number"
+            fi
+            exit 0
+          fi
+          {
+            echo "These modules are under their \`minLineCoverage\` in \`fuzz/coverage.json\` when the committed seeds are replayed."
+            echo
+            echo "Run: $RUN_URL"
+            echo
+            jq -r '.rows[] | select(.below) | "- `\(.file)`: \(.percent)% of \(.total) lines, minimum \(.min)% (targets: \(.targets | join(", ")))"' report/fuzz-coverage.json
+            echo
+            echo "Add seeds for the lines a target does not reach (see docs/fuzzing.md), or lower the minimum with a reason."
+            echo
+            echo "<!-- files: $files -->"
+          } > body.md
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --label "$LABEL" --body-file body.md
+          else
+            current=$(gh issue view "$number" --json body --jq .body)
+            # Only when the set of files changed, so a steady state is not a nightly comment.
+            if [[ "$current" != *"<!-- files: $files -->"* ]]; then
+              gh issue edit "$number" --body-file body.md
+              gh issue comment "$number" --body-file body.md
+            fi
+          fi

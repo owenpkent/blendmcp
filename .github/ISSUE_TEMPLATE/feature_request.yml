@@ -1,0 +1,34 @@
+name: Feature or tool request
+description: Propose a new tool or capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow, not just the tool. "I want Claude to be able to..." is the right shape.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Does execute_blender_code cover it today?
+      description: If you have a working bpy snippet for this, paste it. A working snippet is most of a new tool (see CONTRIBUTING.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Objects and editing
+        - Materials and textures
+        - Scene inspection
+        - Viewport / screenshots
+        - Poly Haven
+        - Sketchfab
+        - Hyper3D Rodin
+        - Hunyuan3D
+        - Add-on installer
+        - Connection / protocol
+        - Other
+    validations:
+      required: true

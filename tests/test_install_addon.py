@@ -1,18 +1,13 @@
-"""Tests for the addon installer helpers and version consistency.
+"""Tests for the addon installer helpers.
 
 The directory-resolution and selection helpers in ``blendmcp.install_addon``
 are pure functions, so they run against temporary directories without Blender.
-A guard test also asserts the addon's ``bl_info`` version matches the package
-version so the two cannot silently drift again.
 """
-import re
 from pathlib import Path
 
 import pytest
 
 from blendmcp import install_addon as ia
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_packaged_addon_exists():
@@ -93,20 +88,7 @@ def test_config_base_dirs_linux_uses_xdg(monkeypatch):
     assert bases == [Path("/home/test/.config") / "blender"]
 
 
-def _version_from_pyproject() -> str:
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    return re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE).group(1)
-
-
-def _version_from_addon() -> str:
-    text = (ROOT / "src" / "blendmcp" / "addon.py").read_text(encoding="utf-8")
-    nums = re.search(r'"version":\s*\(([^)]+)\)', text).group(1)
-    return ".".join(p.strip() for p in nums.split(","))
-
-
-def test_addon_version_matches_package():
-    # If this fails, bump bl_info["version"] in addon.py to match pyproject.
-    assert _version_from_addon() == _version_from_pyproject()
+# The addon vs package version check lives in tests/test_version.py.
 
 
 # --- main() CLI flow (no Blender needed; fake config tree) ---
@@ -176,3 +158,17 @@ def test_main_install_no_blender_fails(tmp_path, monkeypatch, capsys):
     rc = ia.main([])
     assert rc == 1
     assert "No Blender installations found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["-1", "+4.1", " 4.1", "4.1 ", "1_0", "4.1\t", "\u0664.\u0661", "\u00bd", "4.\uff11", ".4"],
+)
+def test_version_key_accepts_only_ascii_dotted_digits(name):
+    # int() alone takes signs, spaces, underscores and non-ASCII digits.
+    assert ia._version_key(name) is None
+
+
+def test_version_key_keeps_leading_zeros_numeric():
+    assert ia._version_key("04.01") == (4, 1)
+
