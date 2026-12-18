@@ -1041,6 +1041,12 @@ class BlendMCPServer:
                         tmp_path = tmp_file.name
 
                     try:
+                        # Pack the image, as the texture maps are: the scene keeps its
+                        # sky when it is saved, and the file is no longer needed.
+                        image = bpy.data.images.load(tmp_path)
+                        image.name = f"{asset_id}.{file_format}"
+                        image.pack()
+
                         # Create a new world if none exists
                         if not bpy.data.worlds:
                             bpy.data.worlds.new("World")
@@ -1060,10 +1066,9 @@ class BlendMCPServer:
                         mapping = node_tree.nodes.new(type='ShaderNodeMapping')
                         mapping.location = (-600, 0)
 
-                        # Load the image from the temporary file
                         env_tex = node_tree.nodes.new(type='ShaderNodeTexEnvironment')
                         env_tex.location = (-400, 0)
-                        env_tex.image = bpy.data.images.load(tmp_path)
+                        env_tex.image = image
 
                         # Use a color space that exists in all Blender versions
                         if file_format.lower() == 'exr':
@@ -1097,12 +1102,6 @@ class BlendMCPServer:
                         # Set as active world
                         bpy.context.scene.world = world
 
-                        # Clean up temporary file
-                        try:
-                            tempfile._cleanup()  # This will clean up all temporary files
-                        except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                            pass
-
                         return {
                             "success": True,
                             "message": f"HDRI {asset_id} imported successfully",
@@ -1110,6 +1109,9 @@ class BlendMCPServer:
                         }
                     except Exception as e:
                         return {"error": f"Failed to set up HDRI in Blender: {str(e)}"}
+                    finally:
+                        with suppress(OSError):
+                            os.unlink(tmp_path)
                 else:
                     return {"error": "Requested resolution or format not available for this HDRI"}
 
