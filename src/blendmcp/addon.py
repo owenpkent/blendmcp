@@ -126,6 +126,159 @@ def _path_inside(base_dir, relative_path):
     return target
 
 
+def _texture_map_key(name):
+    """The map type a texture file or key names, in lower case: 'nor_gl' gives 'gl'.
+
+    Poly Haven capitalizes several names ('Diffuse', 'AO', 'Rough', 'Displacement').
+    """
+    return name.split('_')[-1].split('.')[0].lower()
+
+
+def _read_as_directx(nodes, links, normal_map_node, color):
+    """Make a Normal Map node read a DirectX map; return the socket to link to it.
+
+    A DirectX map has its green channel pointing down where Blender expects up, so
+    unconverted it is lit from the wrong side. The node has a setting for that from
+    Blender 5.1 on. Before, the green channel is flipped ahead of the node.
+    """
+    if hasattr(normal_map_node, 'convention'):
+        normal_map_node.convention = 'DIRECTX'
+        return color
+    flip_green = nodes.new(type='ShaderNodeVectorMath')
+    flip_green.location = (-100, 100)
+    flip_green.operation = 'MULTIPLY_ADD'  # color * (1, -1, 1) + (0, 1, 0)
+    links.new(color, flip_green.inputs[0])
+    flip_green.inputs[1].default_value = (1.0, -1.0, 1.0)
+    flip_green.inputs[2].default_value = (0.0, 1.0, 0.0)
+    return flip_green.outputs[0]
+
+
+def _wire_texture_maps(nodes, links, output, principled, texture_nodes):
+    """Connect image nodes to a material's Principled BSDF and output.
+
+    `texture_nodes` maps a `_texture_map_key` to its image node. The material built at
+    download time and the one set_texture builds both come through here, so a map that
+    one of them uses is never dropped by the other.
+    """
+    # Handle base color (diffuse)
+    for map_name in ['color', 'diffuse', 'albedo']:
+        if map_name in texture_nodes:
+            links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Base Color'])
+            print(f"Connected {map_name} to Base Color")
+            break
+
+    # Handle roughness
+    for map_name in ['roughness', 'rough']:
+        if map_name in texture_nodes:
+            links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Roughness'])
+            print(f"Connected {map_name} to Roughness")
+            break
+
+    # Handle metallic
+    for map_name in ['metallic', 'metalness', 'metal']:
+        if map_name in texture_nodes:
+            links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Metallic'])
+            print(f"Connected {map_name} to Metallic")
+            break
+
+    # Handle normal maps
+    for map_name in ['gl', 'dx', 'nor', 'normal']:
+        if map_name in texture_nodes:
+            normal_map_node = nodes.new(type='ShaderNodeNormalMap')
+            normal_map_node.location = (100, 100)
+            normal_color = texture_nodes[map_name].outputs['Color']
+            if map_name == 'dx':
+                normal_color = _read_as_directx(nodes, links, normal_map_node, normal_color)
+            links.new(normal_color, normal_map_node.inputs['Color'])
+            links.new(normal_map_node.outputs['Normal'], principled.inputs['Normal'])
+            print(f"Connected {map_name} to Normal")
+            break
+
+    # Handle displacement
+    for map_name in ['displacement', 'disp', 'height']:
+        if map_name in texture_nodes:
+            disp_node = nodes.new(type='ShaderNodeDisplacement')
+            disp_node.location = (300, -200)
+            disp_node.inputs['Scale'].default_value = 0.1  # Reduce displacement strength
+            links.new(texture_nodes[map_name].outputs['Color'], disp_node.inputs['Height'])
+            links.new(disp_node.outputs['Displacement'], output.inputs['Displacement'])
+            print(f"Connected {map_name} to Displacement")
+            break
+
+    # Handle ARM texture (Ambient Occlusion, Roughness, Metallic)
+    if 'arm' in texture_nodes:
+        # Sockets are addressed by index because their names differ
+        # between SeparateColor and the pre-5.0 SeparateRGB node.
+        separate_rgb = new_rgb_split_node(nodes)
+        separate_rgb.location = (-200, -100)
+        links.new(texture_nodes['arm'].outputs['Color'], separate_rgb.inputs[0])
+
+        # Connect Roughness (G) if no dedicated roughness map
+        if not any(map_name in texture_nodes for map_name in ['roughness', 'rough']):
+            links.new(separate_rgb.outputs[1], principled.inputs['Roughness'])
+            print("Connected ARM.G to Roughness")
+
+        # Connect Metallic (B) if no dedicated metallic map
+        if not any(map_name in texture_nodes for map_name in ['metallic', 'metalness', 'metal']):
+            links.new(separate_rgb.outputs[2], principled.inputs['Metallic'])
+            print("Connected ARM.B to Metallic")
+
+        # For AO (R channel), multiply with base color if we have one.
+        # A dedicated AO map wins, the same way a dedicated roughness or
+        # metallic map does; the block below wires that one up.
+        base_color_node = None
+        for map_name in ['color', 'diffuse', 'albedo']:
+            if map_name in texture_nodes:
+                base_color_node = texture_nodes[map_name]
+                break
+
+        if base_color_node and 'ao' not in texture_nodes:
+            mix_node = nodes.new(type='ShaderNodeMixRGB')
+            mix_node.location = (100, 200)
+            mix_node.blend_type = 'MULTIPLY'
+            # Socket 0 is the mix factor: 'Fac' before Blender 5.0,
+            # 'Factor' from 5.0 on.
+            mix_node.inputs[0].default_value = 0.8  # 80% influence
+
+            # Disconnect direct connection to base color
+            for link in base_color_node.outputs['Color'].links:
+                if link.to_socket == principled.inputs['Base Color']:
+                    links.remove(link)
+
+            # Connect through the mix node
+            links.new(base_color_node.outputs['Color'], mix_node.inputs[1])
+            links.new(separate_rgb.outputs[0], mix_node.inputs[2])
+            links.new(mix_node.outputs['Color'], principled.inputs['Base Color'])
+            print("Connected ARM.R to AO mix with Base Color")
+
+    # Handle AO (Ambient Occlusion) if separate
+    if 'ao' in texture_nodes:
+        base_color_node = None
+        for map_name in ['color', 'diffuse', 'albedo']:
+            if map_name in texture_nodes:
+                base_color_node = texture_nodes[map_name]
+                break
+
+        if base_color_node:
+            mix_node = nodes.new(type='ShaderNodeMixRGB')
+            mix_node.location = (100, 200)
+            mix_node.blend_type = 'MULTIPLY'
+            # Socket 0 is the mix factor: 'Fac' before Blender 5.0,
+            # 'Factor' from 5.0 on.
+            mix_node.inputs[0].default_value = 0.8  # 80% influence
+
+            # Disconnect direct connection to base color
+            for link in base_color_node.outputs['Color'].links:
+                if link.to_socket == principled.inputs['Base Color']:
+                    links.remove(link)
+
+            # Connect through the mix node
+            links.new(base_color_node.outputs['Color'], mix_node.inputs[1])
+            links.new(texture_nodes['ao'].outputs['Color'], mix_node.inputs[2])
+            links.new(mix_node.outputs['Color'], principled.inputs['Base Color'])
+            print("Connected AO to mix with Base Color")
+
+
 def _is_zip_root_entry(name):
     """True for a zip entry that is the archive's own root folder, such as "./".
 
@@ -983,44 +1136,46 @@ class BlendMCPServer:
                                     print(f"Skipped the {map_type} map: {e}")
                                     continue
 
+                                if response.status_code != 200:
+                                    print(f"Skipped the {map_type} map: HTTP {response.status_code}")
+                                    continue
+
                                 # Use NamedTemporaryFile like we do for HDRIs. file_format is
                                 # a key of the vendor's reply (checked above), so it is a file
-                                # extension and never a path.
+                                # extension and never a path. It is closed before Blender
+                                # reads it: Windows does not delete a file that is open.
                                 with tempfile.NamedTemporaryFile(suffix=f".{file_format}", delete=False) as tmp_file:
-                                    if response.status_code == 200:
-                                        tmp_file.write(response.content)
-                                        tmp_path = tmp_file.name
+                                    tmp_path = tmp_file.name
+                                    tmp_file.write(response.content)
+                                try:
+                                    # Load image from temporary file
+                                    image = bpy.data.images.load(tmp_path)
+                                    image.name = f"{asset_id}_{map_type}.{file_format}"
 
-                                        # Load image from temporary file
-                                        image = bpy.data.images.load(tmp_path)
-                                        image.name = f"{asset_id}_{map_type}.{file_format}"
+                                    # Pack the image into .blend file
+                                    image.pack()
 
-                                        # Pack the image into .blend file
-                                        image.pack()
-
-                                        # Set color space based on map type.
-                                        # Poly Haven's file keys are capitalized
-                                        # ('Diffuse', 'AO', 'Rough'), so compare
-                                        # case-insensitively or the base color
-                                        # map is loaded as Non-Color.
-                                        if map_type.lower() in ['color', 'diffuse', 'albedo']:
-                                            try:
-                                                image.colorspace_settings.name = 'sRGB'
-                                            except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                                                pass
-                                        else:
-                                            try:
-                                                image.colorspace_settings.name = 'Non-Color'
-                                            except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                                                pass
-
-                                        downloaded_maps[map_type] = image
-
-                                        # Clean up temporary file
+                                    # Set color space based on map type.
+                                    # Poly Haven's file keys are capitalized
+                                    # ('Diffuse', 'AO', 'Rough'), so compare
+                                    # case-insensitively or the base color
+                                    # map is loaded as Non-Color.
+                                    if map_type.lower() in ['color', 'diffuse', 'albedo']:
                                         try:
-                                            os.unlink(tmp_path)
+                                            image.colorspace_settings.name = 'sRGB'
                                         except:  # noqa: E722 (best-effort cleanup; must swallow everything)
                                             pass
+                                    else:
+                                        try:
+                                            image.colorspace_settings.name = 'Non-Color'
+                                        except:  # noqa: E722 (best-effort cleanup; must swallow everything)
+                                            pass
+                                finally:
+                                    # The image is packed, so the file is no longer needed
+                                    with suppress(OSError):
+                                        os.unlink(tmp_path)
+
+                                downloaded_maps[map_type] = image
 
                     if not downloaded_maps:
                         return {"error": "No texture maps found for the requested resolution and format"}
@@ -1032,16 +1187,15 @@ class BlendMCPServer:
                     links = mat.node_tree.links
 
                     # Clear default nodes
-                    for node in nodes:
-                        nodes.remove(node)
+                    nodes.clear()
 
                     # Create output node
                     output = nodes.new(type='ShaderNodeOutputMaterial')
-                    output.location = (300, 0)
+                    output.location = (600, 0)
 
                     # Create principled BSDF node
                     principled = nodes.new(type='ShaderNodeBsdfPrincipled')
-                    principled.location = (0, 0)
+                    principled.location = (300, 0)
                     links.new(principled.outputs[0], output.inputs[0])
 
                     # Add texture nodes based on available maps
@@ -1057,7 +1211,8 @@ class BlendMCPServer:
                     x_pos = -400
                     y_pos = 300
 
-                    # Connect different texture maps
+                    # Create a node for each map
+                    texture_nodes = {}
                     for map_type, image in downloaded_maps.items():
                         tex_node = nodes.new(type='ShaderNodeTexImage')
                         tex_node.location = (x_pos, y_pos)
@@ -1077,27 +1232,10 @@ class BlendMCPServer:
 
                         links.new(mapping.outputs['Vector'], tex_node.inputs['Vector'])
 
-                        # Connect to appropriate input on Principled BSDF
-                        if map_type.lower() in ['color', 'diffuse', 'albedo']:
-                            links.new(tex_node.outputs['Color'], principled.inputs['Base Color'])
-                        elif map_type.lower() in ['roughness', 'rough']:
-                            links.new(tex_node.outputs['Color'], principled.inputs['Roughness'])
-                        elif map_type.lower() in ['metallic', 'metalness', 'metal']:
-                            links.new(tex_node.outputs['Color'], principled.inputs['Metallic'])
-                        elif map_type.lower() in ['normal', 'nor']:
-                            # Add normal map node
-                            normal_map = nodes.new(type='ShaderNodeNormalMap')
-                            normal_map.location = (x_pos + 200, y_pos)
-                            links.new(tex_node.outputs['Color'], normal_map.inputs['Color'])
-                            links.new(normal_map.outputs['Normal'], principled.inputs['Normal'])
-                        elif map_type in ['displacement', 'disp', 'height']:
-                            # Add displacement node
-                            disp_node = nodes.new(type='ShaderNodeDisplacement')
-                            disp_node.location = (x_pos + 200, y_pos - 200)
-                            links.new(tex_node.outputs['Color'], disp_node.inputs['Height'])
-                            links.new(disp_node.outputs['Displacement'], output.inputs['Displacement'])
-
+                        texture_nodes[_texture_map_key(map_type)] = tex_node
                         y_pos -= 250
+
+                    _wire_texture_maps(nodes, links, output, principled, texture_nodes)
 
                     return {
                         "success": True,
@@ -1234,7 +1372,7 @@ class BlendMCPServer:
                     # capitalizes several suffixes ('Diffuse', 'AO', 'Rough',
                     # 'Displacement'), so normalize here: every lookup below
                     # keys off this dict with lower-case names.
-                    map_type = img.name.split('_')[-1].split('.')[0].lower()
+                    map_type = _texture_map_key(img.name)
 
                     # Force a reload of the image
                     img.reload()
@@ -1327,7 +1465,7 @@ class BlendMCPServer:
 
                 links.new(mapping.outputs['Vector'], tex_node.inputs['Vector'])
 
-                # This pass only creates the image nodes. The second pass below
+                # This pass only creates the image nodes. _wire_texture_maps below
                 # owns every link into the Principled BSDF, including the ARM
                 # split and the AO mix, so wiring here too would leave a second
                 # Normal Map / Displacement node shadowing the real one.
@@ -1345,121 +1483,7 @@ class BlendMCPServer:
                             texture_nodes[map_type] = node
                             break
 
-            # Now connect everything using the nodes instead of images
-            # Handle base color (diffuse)
-            for map_name in ['color', 'diffuse', 'albedo']:
-                if map_name in texture_nodes:
-                    links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Base Color'])
-                    print(f"Connected {map_name} to Base Color")
-                    break
-
-            # Handle roughness
-            for map_name in ['roughness', 'rough']:
-                if map_name in texture_nodes:
-                    links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Roughness'])
-                    print(f"Connected {map_name} to Roughness")
-                    break
-
-            # Handle metallic
-            for map_name in ['metallic', 'metalness', 'metal']:
-                if map_name in texture_nodes:
-                    links.new(texture_nodes[map_name].outputs['Color'], principled.inputs['Metallic'])
-                    print(f"Connected {map_name} to Metallic")
-                    break
-
-            # Handle normal maps
-            for map_name in ['gl', 'dx', 'nor', 'normal']:
-                if map_name in texture_nodes:
-                    normal_map_node = nodes.new(type='ShaderNodeNormalMap')
-                    normal_map_node.location = (100, 100)
-                    links.new(texture_nodes[map_name].outputs['Color'], normal_map_node.inputs['Color'])
-                    links.new(normal_map_node.outputs['Normal'], principled.inputs['Normal'])
-                    print(f"Connected {map_name} to Normal")
-                    break
-
-            # Handle displacement
-            for map_name in ['displacement', 'disp', 'height']:
-                if map_name in texture_nodes:
-                    disp_node = nodes.new(type='ShaderNodeDisplacement')
-                    disp_node.location = (300, -200)
-                    disp_node.inputs['Scale'].default_value = 0.1  # Reduce displacement strength
-                    links.new(texture_nodes[map_name].outputs['Color'], disp_node.inputs['Height'])
-                    links.new(disp_node.outputs['Displacement'], output.inputs['Displacement'])
-                    print(f"Connected {map_name} to Displacement")
-                    break
-
-            # Handle ARM texture (Ambient Occlusion, Roughness, Metallic)
-            if 'arm' in texture_nodes:
-                # Sockets are addressed by index because their names differ
-                # between SeparateColor and the pre-5.0 SeparateRGB node.
-                separate_rgb = new_rgb_split_node(nodes)
-                separate_rgb.location = (-200, -100)
-                links.new(texture_nodes['arm'].outputs['Color'], separate_rgb.inputs[0])
-
-                # Connect Roughness (G) if no dedicated roughness map
-                if not any(map_name in texture_nodes for map_name in ['roughness', 'rough']):
-                    links.new(separate_rgb.outputs[1], principled.inputs['Roughness'])
-                    print("Connected ARM.G to Roughness")
-
-                # Connect Metallic (B) if no dedicated metallic map
-                if not any(map_name in texture_nodes for map_name in ['metallic', 'metalness', 'metal']):
-                    links.new(separate_rgb.outputs[2], principled.inputs['Metallic'])
-                    print("Connected ARM.B to Metallic")
-
-                # For AO (R channel), multiply with base color if we have one.
-                # A dedicated AO map wins, the same way a dedicated roughness or
-                # metallic map does; the block below wires that one up.
-                base_color_node = None
-                for map_name in ['color', 'diffuse', 'albedo']:
-                    if map_name in texture_nodes:
-                        base_color_node = texture_nodes[map_name]
-                        break
-
-                if base_color_node and 'ao' not in texture_nodes:
-                    mix_node = nodes.new(type='ShaderNodeMixRGB')
-                    mix_node.location = (100, 200)
-                    mix_node.blend_type = 'MULTIPLY'
-                    # Socket 0 is the mix factor: 'Fac' before Blender 5.0,
-                    # 'Factor' from 5.0 on.
-                    mix_node.inputs[0].default_value = 0.8  # 80% influence
-
-                    # Disconnect direct connection to base color
-                    for link in base_color_node.outputs['Color'].links:
-                        if link.to_socket == principled.inputs['Base Color']:
-                            links.remove(link)
-
-                    # Connect through the mix node
-                    links.new(base_color_node.outputs['Color'], mix_node.inputs[1])
-                    links.new(separate_rgb.outputs[0], mix_node.inputs[2])
-                    links.new(mix_node.outputs['Color'], principled.inputs['Base Color'])
-                    print("Connected ARM.R to AO mix with Base Color")
-
-            # Handle AO (Ambient Occlusion) if separate
-            if 'ao' in texture_nodes:
-                base_color_node = None
-                for map_name in ['color', 'diffuse', 'albedo']:
-                    if map_name in texture_nodes:
-                        base_color_node = texture_nodes[map_name]
-                        break
-
-                if base_color_node:
-                    mix_node = nodes.new(type='ShaderNodeMixRGB')
-                    mix_node.location = (100, 200)
-                    mix_node.blend_type = 'MULTIPLY'
-                    # Socket 0 is the mix factor: 'Fac' before Blender 5.0,
-                    # 'Factor' from 5.0 on.
-                    mix_node.inputs[0].default_value = 0.8  # 80% influence
-
-                    # Disconnect direct connection to base color
-                    for link in base_color_node.outputs['Color'].links:
-                        if link.to_socket == principled.inputs['Base Color']:
-                            links.remove(link)
-
-                    # Connect through the mix node
-                    links.new(base_color_node.outputs['Color'], mix_node.inputs[1])
-                    links.new(texture_nodes['ao'].outputs['Color'], mix_node.inputs[2])
-                    links.new(mix_node.outputs['Color'], principled.inputs['Base Color'])
-                    print("Connected AO to mix with Base Color")
+            _wire_texture_maps(nodes, links, output, principled, texture_nodes)
 
             # CRITICAL: Make sure to clear all existing materials from the object
             while len(obj.data.materials) > 0:
