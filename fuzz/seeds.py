@@ -140,12 +140,19 @@ _MODEL = {
 }
 
 
+# URLs a vendor reply could name that must not be fetched.
+_NOT_HTTPS = [
+    "http://cdn.example/x.zip", "ftp://cdn.example/x.zip", "file:///etc/passwd",
+    "//cdn.example/x.zip", "cdn.example/x.zip", "javascript:alert(1)", "https://", "", "htg",
+]  # fmt: skip
+
+
 def _call(kind: int, status: int, body: bytes) -> bytes:
     return bytes([kind, status]) + body
 
 
 PROVIDER = [
-    # A preview whose chosen thumbnail URL does not look like an image URL.
+    # A preview whose chosen thumbnail URL is not https: an error, and no request to it.
     _call(
         3,
         _OK_STATUS,
@@ -186,6 +193,18 @@ PROVIDER = [
     _call(4, _OK_STATUS, b"[]"),
     _call(4, _FAILED, b"oops"),
     _call(2, _OK_STATUS, b"\xff\xfe\x00"),
+    # Thumbnail and download URLs that a vendor reply names but are not https.
+    *[
+        _call(3, _OK_STATUS, _json({"thumbnails": {"images": [{"url": url, "width": 640}]}}))
+        for url in _NOT_HTTPS
+    ],
+    *[_call(5, _OK_STATUS, _json({"gltf": {"url": url}})) for url in _NOT_HTTPS],
+    _call(5, _OK_STATUS, _json({"gltf": {"url": "https://cdn.example/model.zip"}})),
+    _call(5, _OK_STATUS, _json({"gltf": {"url": 3}})),
+    _call(5, _OK_STATUS, _json({"gltf": {}})),
+    _call(5, _OK_STATUS, _json({"gltf": {"url": "https://[::1"}})),
+    _call(5, _UNAUTHORISED, b"{}"),
+    _call(5, _OK_STATUS, b"null"),
 ]
 
 # -------------------------------------------------------------------- archive ----
@@ -237,6 +256,11 @@ ARCHIVE = [
     _listing("https://dl.polyhaven.org/file/", {}),
     _listing("https://dl.polyhaven.org/file/model.gltf", {"a.bin": 3}),
     _listing("https://dl.polyhaven.org/file/model.gltf", {"a b/c.bin": {"url": "https://x/y"}}),
+    *[_listing(url) for url in _NOT_HTTPS],
+    *[
+        _listing("https://dl.polyhaven.org/file/model.gltf", {"textures/diff.png": {"url": url}})
+        for url in _NOT_HTTPS
+    ],
     b"\x01" + _json({"gltf": {}}),
     b"\x01" + _json([1, 2]),
     b"\x01" + b"{",

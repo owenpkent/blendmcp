@@ -26,6 +26,7 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 - `docs/releasing.md` covers the lint step, the two places the version is edited (`pyproject.toml` and `bl_info["version"]` in `src/blendmcp/addon.py`), the committed `uv.lock`, and the tag check. A test keeps those, `__version__` and the top released changelog entry in agreement.
 - The README links the new documentation and its Development section shows the lint and test commands.
 - The changelog now follows the Keep a Changelog format.
+- The add-on's minimum Blender version is 3.1, not 3.0. `addon.py` uses `match` statements, which need Python 3.10, and Blender 3.0 ships Python 3.9, so the file could not load there. `bl_info["blender"]` and the docs now say 3.1, and a test keeps the declared minimum high enough while the source uses `match`.
 
 ### Fixed
 
@@ -40,6 +41,7 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 - The Sketchfab preview and download commands refuse a model uid that is not a plain token. A uid such as `../..` could change the API endpoint called with the user's token, and could write the downloaded archive outside the temporary folder.
 - The Poly Haven model download skips an included file whose name, taken from the API reply, would land outside the download folder.
+- The add-on only fetches a file when the URL a Poly Haven, Hyper3D Rodin or Sketchfab reply names is an absolute https URL with a host. Before, it requested whatever the reply said (an `http://`, `file:` or other URL). A refused URL returns an error, or for a Poly Haven included file skips that file. The Hunyuan3D zip URL is unchanged: it is passed in by the caller and may be http.
 
 ## [1.4.4] - 2026-09-15
 

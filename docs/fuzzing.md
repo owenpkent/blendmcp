@@ -10,8 +10,8 @@ None of it needs Blender or the network. The add-on is imported through a fake `
 |---|---|---|
 | `reply` | The add-on's reply on the socket, arriving in pieces | A complete reply gives its `result`, or an error carrying the add-on's message, however it was cut. A failure is the plain `Exception` the server documents, and leaves no socket behind |
 | `command` | A command arriving at the add-on's socket, in pieces | Every response is a JSON object with a `status`. One complete ASCII command gets exactly one answer: a success only for a known command type whose parameters fit the handler, an error otherwise |
-| `provider` | A Poly Haven, Sketchfab or Hunyuan3D API reply, any HTTP status | The documented shape, or an `{"error": text}` object that can go back over the socket. A non-200 status is never a success, and the Poly Haven search cap and counts hold |
-| `archive` | A downloaded model archive (Sketchfab, Hunyuan3D), or a Poly Haven model listing | Nothing is written outside the unpack folder, and the importer is handed an existing model file inside it. The answer is a success or an error object |
+| `provider` | A Poly Haven, Sketchfab or Hunyuan3D API reply (including the Sketchfab download reply), any HTTP status | The documented shape, or an `{"error": text}` object that can go back over the socket. A non-200 status is never a success, the Poly Haven search cap and counts hold, and a URL the reply names that is not https is refused and never requested |
+| `archive` | A downloaded model archive (Sketchfab, Hunyuan3D), or a Poly Haven model listing | Nothing is written outside the unpack folder, and the importer is handed an existing model file inside it. The answer is a success or an error object, and no request goes to a model URL that is not https |
 | `ids` | Model ids and asset ids from a tool call, on their way into URLs | Every request is https to the vendor's host, and an API token is only ever sent to the host it belongs to |
 | `bounds` | Corner coordinates and a target size from an imported model | The box encloses every corner, dimensions are not negative, and the scale factor makes the largest side the target size |
 | `args` | Colours, bounding boxes and version lists from a tool call or from the add-on | A colour is four numbers in 0..1 or a `ValueError`. A bbox is a list of ints or a `ValueError`. The update hint appears exactly when the add-on is older |
@@ -75,8 +75,8 @@ A new command type in `addon.py` also goes into `COMMAND_TYPES` in `fuzz/targets
 | Module | Seed coverage, 2026-12-17 | Minimum |
 |---|---|---|
 | `install_addon.py` | 50% | 46% |
-| `addon.py` | 31% | 28% |
-| `server.py` | 26% | 22% |
+| `addon.py` | 33% | 28% |
+| `server.py` | 29% | 22% |
 
 ## What the first run found
 
@@ -88,6 +88,7 @@ The harness was written on 2026-12-17. Fixed in the same change, each with a uni
 - `_version_key` took `int()`'s idea of a number: `-1`, `+4.1`, `1_0`, ` 4.1` and digits from other scripts counted as Blender version folders (`install_addon.py`).
 - `download_sketchfab_model` and `get_sketchfab_model_preview` put the model uid into the API URL as given, so a uid of `../..` or `x?y=1` changed which endpoint was called with the user's token. The download also wrote the archive to `{temp_dir}/{uid}.zip`, so a uid with enough `../` wrote it outside the temporary folder. Both now refuse a uid that is not a plain token before any request (`_is_sketchfab_uid` in `addon.py`).
 - `download_polyhaven_asset` joined every key of a model's `include` listing onto the temporary folder. A key such as `../../x` or an absolute path, which the vendor's reply controls, wrote outside the folder. Such a file is now skipped (`_path_inside` in `addon.py`).
+- The add-on requested whatever URL a vendor's reply named: a Sketchfab thumbnail or download URL, a Poly Haven file or included-file URL, a Hyper3D Rodin download URL. A reply naming `http://`, `ftp://`, `file:` or a bare path was fetched as given. Each now has to be an absolute https URL with a host, or the method returns an error (a Poly Haven included file is skipped) and no request is made (`_is_https_url` in `addon.py`). The `provider` and `archive` oracles and a property test over hostile URLs check it. The Hunyuan3D zip URL is passed in by the caller, not named by a vendor reply, and still allows http.
 
 The first Atheris run, on the pull request that added the harness, found one more bug and two harness faults:
 
@@ -99,4 +100,4 @@ The first Atheris run, on the pull request that added the harness, found one mor
 
 None. A finding whose fix has to wait is listed here with its `xfail(strict=True)` test.
 
-Observations that are not asserted, because the intended behavior is unclear: the add-on requests whatever URL a vendor's reply names (a Sketchfab thumbnail or download URL, a Poly Haven file URL) without checking that it is https; a stream with two JSON commands in one read is never answered, since the add-on's buffer only clears when it parses as a single value; `target_size` of zero or less is passed through and scales the model to nothing or inside out; `_process_bbox` returns an all-int list of any length or sign unchanged.
+Observations that are not asserted, because the intended behavior is unclear: a stream with two JSON commands in one read is never answered, since the add-on's buffer only clears when it parses as a single value; `target_size` of zero or less is passed through and scales the model to nothing or inside out; `_process_bbox` returns an all-int list of any length or sign unchanged.

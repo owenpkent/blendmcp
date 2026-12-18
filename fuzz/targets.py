@@ -530,17 +530,36 @@ _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
 _STATUS = [200, 200, 200, 401, 404, 500]
 
 
+def _https_with_host(url) -> bool:
+    """The oracle's own test for an absolute https URL with a host (not the add-on's)."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        return parts.scheme == "https" and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+def check_only_https_requests(box: Sandbox) -> None:
+    """Every request the add-on made went to an https URL with a host."""
+    for call in box.calls:
+        _expect(_https_with_host(call.url), f"a request to a URL that is not https: {call.url!r}")
+
+
 def run_provider(kind: int, status: int, body: bytes):
     """One vendor reply, through the add-on method that reads it."""
-    kind %= 5
+    kind %= 6
     requests_made = []
 
     def route(call):
-        # Each method makes one API request. Only the preview makes a second, for
-        # the thumbnail, at whatever URL the reply named: go by order, not by how
+        # Each method makes one API request. The preview and the Sketchfab download
+        # make a second, at whatever URL the reply named: go by order, not by how
         # the URL looks.
         requests_made.append(call)
         if len(requests_made) > 1:
+            if kind == 5:
+                return FakeResponse(200, good_zip())
             return FakeResponse(200, _PNG, {"Content-Type": "image/png"})
         return FakeResponse(status, body)
 
@@ -554,17 +573,52 @@ def run_provider(kind: int, status: int, body: bytes):
             result = instance.search_sketchfab_models("chair", count=5)
         elif kind == 3:
             result = instance.get_sketchfab_model_preview("abc123")
-        else:
+        elif kind == 4:
             result = instance.poll_hunyuan_job_status_ai("job_1")
+        else:
+            result = instance.download_sketchfab_model("abc123")
     return kind, box, result
+
+
+def _chosen_thumbnail_url(parsed):
+    """The URL the preview picks from a model reply, or None when the shape is odd."""
+    try:
+        images = parsed["thumbnails"]["images"]
+        if not isinstance(images, list) or not images:
+            return None
+        if not all(isinstance(i, dict) for i in images):
+            return None
+        widths = [i.get("width", 0) for i in images]
+        if not all(isinstance(w, (int, float)) and not isinstance(w, bool) for w in widths):
+            return None
+        chosen = next((i for i in images if 400 <= i.get("width", 0) <= 800), images[0])
+        return chosen.get("url")
+    except (KeyError, TypeError):
+        return None
+
+
+def _named_download_url(parsed):
+    try:
+        return parsed["gltf"]["url"]
+    except (KeyError, TypeError):
+        return None
 
 
 def check_provider(kind: int, status: int, body: bytes) -> None:
     """A vendor reply gives the documented shape, or an error object."""
     kind, box, result = run_provider(kind, status, body)
     check_confined(box)
+    check_only_https_requests(box)
     _check_dict_result(result)
     parsed = _json_or_none(body)
+    named = None
+    if status == 200 and kind == 3:
+        named = _chosen_thumbnail_url(parsed)
+    elif status == 200 and kind == 5:
+        named = _named_download_url(parsed)
+    if named and not _https_with_host(named):
+        _expect("error" in result, f"a vendor URL that is not https was fetched: {named!r}")
+        _expect(len(box.calls) == 1, f"a second request after a URL that is not https: {named!r}")
     if "error" in result:
         _expect(isinstance(result["error"], str), "an error that is not text")
         return
@@ -585,12 +639,16 @@ def check_provider(kind: int, status: int, body: bytes) -> None:
         _expect(result.get("success") is True, "a preview that is neither error nor success")
         _expect(result["format"] in ("png", "jpeg"), f"format {result['format']!r}")
         _expect(base64.b64decode(result["image_data"]) == _PNG, "the image bytes changed")
+        _expect(len(box.calls) == 2, "a preview that did not fetch exactly one thumbnail")
+    elif kind == 5:
+        _expect(result.get("success") is True and box.imports, "a download with no import")
+        _expect(len(box.calls) == 2, "a download that did not fetch exactly one archive")
     else:
         _expect(_same(result, parsed), "the poll reply was altered")
 
 
 def provider(data: bytes) -> None:
-    """A vendor's JSON reply. Byte 0 picks the call, byte 1 the HTTP status."""
+    """A vendor's JSON reply. Byte 0 picks the call (0 to 5), byte 1 the HTTP status."""
     kind, status = (data[0], _STATUS[data[1] % len(_STATUS)]) if len(data) > 1 else (0, 200)
     check_provider(kind, status, data[2:])
 
@@ -653,7 +711,7 @@ def polyhaven_files(file_url: str, includes: dict | None = None) -> dict:
     return {"gltf": {"1k": {"gltf": info}}}
 
 
-def run_polyhaven_model(files_data):
+def run_polyhaven_model(files_data, asset_type: str = "models", file_format: str = "gltf"):
     instance = addon.BlendMCPServer()
 
     def route(call):
@@ -662,7 +720,7 @@ def run_polyhaven_model(files_data):
         return FakeResponse(200, b"{}")
 
     with Sandbox(route) as box:
-        result = instance.download_polyhaven_asset("chair", "models", "1k", "gltf")
+        result = instance.download_polyhaven_asset("chair", asset_type, "1k", file_format)
     return box, result
 
 
@@ -699,8 +757,46 @@ def check_polyhaven_files(files_data) -> None:
     """A Poly Haven model listing names files to fetch: every one lands inside the folder."""
     box, result = run_polyhaven_model(files_data)
     check_confined(box)
+    check_only_https_requests(box)
     _check_dict_result(result)
     _expect(("error" in result) != (result.get("success") is True), "neither error nor success")
+    try:
+        main_url = files_data["gltf"]["1k"]["gltf"]["url"]
+    except (KeyError, TypeError):
+        return
+    if not _https_with_host(main_url):
+        _expect("error" in result, f"a model URL that is not https was fetched: {main_url!r}")
+        _expect(len(box.calls) == 1, f"a request after a model URL that is not https: {main_url!r}")
+
+
+def check_vendor_url_refused(url: str) -> None:
+    """A vendor reply that names a URL that is not https gets an error, and no request
+    goes to that URL. Covers the Sketchfab thumbnail and download, and Poly Haven's
+    model, include, HDRI and texture files. Driven by the property tests."""
+    _expect(not _https_with_host(url), f"{url!r} is not a hostile URL")
+    preview = json.dumps({"thumbnails": {"images": [{"url": url, "width": 640}]}}).encode()
+    download = json.dumps({"gltf": {"url": url}}).encode()
+    for kind, body in ((3, preview), (5, download)):
+        _, box, result = run_provider(kind, 200, body)
+        _expect("error" in result, f"kind {kind} accepted the URL {url!r}")
+        _expect(all(call.url != url for call in box.calls), f"a request was made to {url!r}")
+        check_only_https_requests(box)
+    listings = (
+        ("models", "gltf", polyhaven_files(url)),
+        ("hdris", "hdr", {"hdri": {"1k": {"hdr": {"url": url}}}}),
+        ("textures", "jpg", {"color": {"1k": {"jpg": {"url": url}}}}),
+    )
+    for asset_type, file_format, files_data in listings:
+        box, result = run_polyhaven_model(files_data, asset_type, file_format)
+        _expect("error" in result, f"Poly Haven {asset_type} accepted the URL {url!r}")
+        _expect(all(call.url != url for call in box.calls), f"a request was made to {url!r}")
+        check_only_https_requests(box)
+    # An included file with such a URL is skipped, and the model itself still imports.
+    includes = {"textures/diff.png": {"url": url}}
+    box, result = run_polyhaven_model(polyhaven_files("https://dl.polyhaven.org/m.gltf", includes))
+    check_confined(box)
+    _expect(all(call.url != url for call in box.calls), f"an include was fetched from {url!r}")
+    check_only_https_requests(box)
 
 
 def archive(data: bytes) -> None:
