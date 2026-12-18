@@ -27,6 +27,9 @@ _LEGACY_ADDON_NAMES = ("mcpblender_addon.py",)
 _ADDON_MARKER = '"name": "BlendMCP"'
 # A Blender config version folder: dotted ASCII digits, such as "4.2".
 _VERSION_NAME = re.compile(r"[0-9]+(\.[0-9]+)*")
+# The oldest Blender the add-on loads in: it uses `match`, which needs the Python 3.10
+# that Blender 3.1 is the first to ship. A test keeps this equal to bl_info["blender"].
+MIN_BLENDER_VERSION = (3, 1)
 
 
 def packaged_addon_path() -> Path:
@@ -64,6 +67,19 @@ def _version_key(name: str) -> tuple[int, ...] | None:
     if not _VERSION_NAME.fullmatch(name):
         return None
     return tuple(int(p) for p in name.split("."))
+
+
+def is_supported_version(name: str) -> bool:
+    """True for a Blender version folder the add-on can run in (3.1 and newer)."""
+    key = _version_key(name)
+    if key is None:
+        return False
+    width = len(MIN_BLENDER_VERSION)
+    return key + (0,) * (width - len(key)) >= MIN_BLENDER_VERSION
+
+
+def _min_text() -> str:
+    return ".".join(map(str, MIN_BLENDER_VERSION))
 
 
 def find_blender_versions(base: Path) -> list[Path]:
@@ -156,7 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--blender-version",
-        help="Install into this Blender version only (e.g. 4.1). Default: the newest found.",
+        help="Install into this Blender version only (e.g. 4.1; 3.1 or newer). "
+        "Default: the newest found.",
     )
     parser.add_argument(
         "--all", action="store_true",
@@ -189,15 +206,13 @@ def main(argv: list[str] | None = None) -> int:
         print("Open Blender once to create its config folder, then retry.", file=sys.stderr)
         return 1
 
-    targets = _select_targets(version_dirs, args.blender_version, args.all)
-    if not targets:
-        available = ", ".join(v.name for v in version_dirs)
-        print(
-            f"No matching Blender version. Available: {available}", file=sys.stderr
-        )
-        return 1
-
     if args.uninstall:
+        # Any folder, old ones included: an earlier install may sit in one.
+        targets = _select_targets(version_dirs, args.blender_version, args.all)
+        if not targets:
+            available = ", ".join(v.name for v in version_dirs)
+            print(f"No matching Blender version. Available: {available}", file=sys.stderr)
+            return 1
         any_removed = False
         for version_dir in targets:
             for removed in uninstall_from(version_dir):
@@ -206,6 +221,42 @@ def main(argv: list[str] | None = None) -> int:
         if not any_removed:
             print("Nothing to remove.")
         return 0
+
+    if (
+        args.blender_version
+        and _version_key(args.blender_version) is not None
+        and not is_supported_version(args.blender_version)
+    ):
+        print(
+            f"Blender {args.blender_version} is older than {_min_text()}, the oldest the "
+            f"add-on supports (it needs the Python 3.10 that Blender {_min_text()} ships).",
+            file=sys.stderr,
+        )
+        return 1
+
+    supported = [v for v in version_dirs if is_supported_version(v.name)]
+    if not args.blender_version:
+        for old in version_dirs:
+            if old not in supported:
+                print(
+                    f"Skipping Blender {old.name}: older than {_min_text()}, "
+                    "which the add-on needs."
+                )
+    if not supported:
+        print(
+            f"No Blender {_min_text()} or newer found, and the add-on needs it. "
+            f"Found only: {', '.join(v.name for v in version_dirs)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    targets = _select_targets(supported, args.blender_version, args.all)
+    if not targets:
+        available = ", ".join(v.name for v in supported)
+        print(
+            f"No matching Blender version. Available: {available}", file=sys.stderr
+        )
+        return 1
 
     source = packaged_addon_path()
     if not source.exists():

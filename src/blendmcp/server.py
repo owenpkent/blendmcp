@@ -57,6 +57,10 @@ class BlendMCPConfig:
         return cfg
 
 
+class _InvalidResponse(Exception):
+    """A reply that can never be read (bytes that are not UTF-8), so waiting is pointless."""
+
+
 @dataclass
 class BlenderConnection:
     host: str
@@ -117,16 +121,24 @@ class BlenderConnection:
                     chunks.append(chunk)
 
                     # Check if we've received a complete JSON object
+                    data = b''.join(chunks)
                     try:
-                        data = b''.join(chunks)
-                        json.loads(data.decode('utf-8'))
-                        # If we get here, it parsed successfully
-                        logger.info(f"Received complete response ({len(data)} bytes)")
-                        return data
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        # Incomplete JSON, or a multi-byte character cut in two
-                        # by the chunk boundary: continue receiving
+                        text = data.decode('utf-8')
+                    except UnicodeDecodeError as e:
+                        if e.end == len(data) and "unexpected end of data" in e.reason:
+                            # A multi-byte character cut in two by the chunk
+                            # boundary: the rest is still to come
+                            continue
+                        # Bytes that can never be UTF-8: waiting will not help
+                        raise _InvalidResponse(f"the reply is not UTF-8 text ({e.reason})") from None
+                    try:
+                        json.loads(text)
+                    except json.JSONDecodeError:
+                        # Incomplete JSON: continue receiving
                         continue
+                    # If we get here, it parsed successfully
+                    logger.info(f"Received complete response ({len(data)} bytes)")
+                    return data
                 except TimeoutError:
                     # If we hit a timeout during receiving, break the loop and try to use what we have
                     logger.warning("Socket timeout during chunked receive")
@@ -149,7 +161,7 @@ class BlenderConnection:
                 # Try to parse what we have
                 json.loads(data.decode('utf-8'))
                 return data
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 # If we can't parse it, it's incomplete
                 raise Exception("Incomplete JSON response received") from None
         else:
@@ -209,6 +221,11 @@ class BlenderConnection:
                 logger.info("Reconnected to Blender, retrying command once")
                 return self.send_command(command_type, params, allow_retry=False)
             raise Exception(f"Connection to Blender lost: {str(e)}") from e
+        except _InvalidResponse as e:
+            logger.error(f"Invalid response from Blender: {str(e)}")
+            # The stream is out of step with the add-on now; start over next time.
+            self.sock = None
+            raise Exception(f"Invalid response from Blender: {str(e)}") from e
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON response from Blender: {str(e)}")
             # Try to log what was received
@@ -269,9 +286,11 @@ def _hints(**kwargs) -> dict:
 
 
 # What each tool can do, so an MCP client can tell a harmless call from a risky
-# one. "Destructive" means: deletes something, or runs arbitrary code. "Open
-# world" means the tool reaches beyond Blender (an outside service, or anything
-# Python can reach).
+# one. "Destructive" means: the tool can delete data or run arbitrary code. A tool
+# that changes a value in place (set_material, modify_object) is an edit, even
+# though the old value is gone. "Open world" means the tool reaches beyond Blender
+# (an outside service, or anything Python can reach); a status check that calls a
+# service with the user's key counts.
 _READ = _hints(readOnlyHint=True, openWorldHint=False)
 _EDIT = _hints(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 _DESTRUCTIVE = _hints(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
@@ -326,6 +345,12 @@ def _one_at_a_time(mcp: MCPServer):
                     except ToolError:
                         raise
                     except Exception as exc:
+                        # mcp 2.x logs the ToolError below at INFO with no stack, so
+                        # the traceback of a crash is written here (stderr, never
+                        # stdout: the protocol runs on it).
+                        logger.error(
+                            f"Tool {fn.__name__} failed: {exc!r}", exc_info=True
+                        )
                         raise ToolError(str(exc) or type(exc).__name__) from exc
 
             mcp.tool(**options)(guarded)
@@ -406,7 +431,7 @@ def _addon_staleness(server_version: str, addon_version):
     return None
 
 
-@tool(**_READ)
+@tool(**_WEB_READ)
 def get_blender_status(ctx: Context) -> str:
     """
     Report whether the MCP server can reach Blender and which integrations are
@@ -916,7 +941,7 @@ def search_polyhaven_assets(
         logger.error(f"Error searching Polyhaven assets: {str(e)}")
         return f"Error searching Polyhaven assets: {str(e)}"
 
-@tool(**_WEB_EDIT)
+@tool(**_WEB_DESTRUCTIVE)
 def download_polyhaven_asset(
     ctx: Context,
     asset_id: str,
@@ -967,7 +992,7 @@ def download_polyhaven_asset(
         logger.error(f"Error downloading Polyhaven asset: {str(e)}")
         return f"Error downloading Polyhaven asset: {str(e)}"
 
-@tool(**_EDIT)
+@tool(**_DESTRUCTIVE)
 def set_texture(
     ctx: Context,
     object_name: str,
@@ -1064,7 +1089,7 @@ def get_hyper3d_status(ctx: Context) -> str:
         logger.error(f"Error checking Hyper3D status: {str(e)}")
         return f"Error checking Hyper3D status: {str(e)}"
 
-@tool(**_READ)
+@tool(**_WEB_READ)
 def get_sketchfab_status(ctx: Context) -> str:
     """
     Check if Sketchfab integration is enabled in Blender.

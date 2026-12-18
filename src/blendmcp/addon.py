@@ -18,7 +18,7 @@ import traceback
 import zipfile
 from contextlib import redirect_stdout, suppress
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import bpy
 import mathutils
@@ -49,14 +49,21 @@ REQ_HEADERS.update({"User-Agent": "blendmcp"})
 REQ_TIMEOUT = 60
 DOWNLOAD_TIMEOUT = 300
 
-# A Sketchfab model uid is a plain token. It goes into an API URL and a file
-# name, so anything else (a slash, a dot-dot, a query string) is refused.
-_SKETCHFAB_UID = re.compile(r"[A-Za-z0-9_-]+")
+# An id that goes into an API URL path or a temporary file name is a plain
+# token: a Sketchfab model uid, a Poly Haven asset slug, a Hyper3D task uuid or
+# fal.ai request id (letters, digits, dash, underscore, at most 128). Anything else (a slash,
+# a dot-dot, a query string) is refused.
+_PLAIN_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _is_plain_token(value):
+    """True when value is a plain token that is safe in a URL path and a file name."""
+    return isinstance(value, str) and _PLAIN_TOKEN.fullmatch(value) is not None
 
 
 def _is_sketchfab_uid(uid):
     """True when uid is a plain token that is safe in a URL path and a file name."""
-    return isinstance(uid, str) and _SKETCHFAB_UID.fullmatch(uid) is not None
+    return _is_plain_token(uid)
 
 
 def _is_https_url(url):
@@ -69,6 +76,35 @@ def _is_https_url(url):
     except ValueError:
         return False
     return parts.scheme == "https" and bool(host)
+
+
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
+def _https_get(url, max_redirects=5, **kwargs):
+    """GET a URL a vendor named, over https only, at every hop of a redirect chain.
+
+    ``requests`` would follow a redirect to http, or to an address on the user's
+    own network, without asking. Here each hop is checked with ``_is_https_url``
+    before it is requested, and the response of a hop that redirects is closed.
+    Raises ValueError (with no URL in the message) for a URL or a hop that is not
+    https, or for more than ``max_redirects`` redirects.
+    """
+    for _hop in range(max_redirects + 1):
+        if not _is_https_url(url):
+            raise ValueError("Refusing to request a URL that is not https")
+        response = requests.get(url, allow_redirects=False, **kwargs)
+        location = None
+        if response.status_code in _REDIRECT_STATUSES:
+            location = response.headers.get("Location")
+        if not location:
+            return response
+        response.close()
+        try:
+            url = urljoin(url, location)
+        except ValueError:
+            raise ValueError("Refusing to follow a redirect to an invalid URL") from None
+    raise ValueError(f"Too many redirects (more than {max_redirects})")
 
 
 def _path_inside(base_dir, relative_path):
@@ -807,6 +843,9 @@ class BlendMCPServer:
 
     def download_polyhaven_asset(self, asset_id, asset_type, resolution="1k", file_format=None):
         try:
+            if not _is_plain_token(asset_id):
+                return {"error": "Invalid Poly Haven asset id"}
+
             # First get the files information
             files_response = requests.get(f"https://api.polyhaven.com/files/{asset_id}", headers=REQ_HEADERS, timeout=REQ_TIMEOUT)
             if files_response.status_code != 200:
@@ -826,14 +865,16 @@ class BlendMCPServer:
                     if not _is_https_url(file_url):
                         return {"error": "Poly Haven returned an HDRI download URL that is not https"}
 
-                    # For HDRIs, we need to save to a temporary file first
-                    # since Blender can't properly load HDR data directly from memory
-                    with tempfile.NamedTemporaryFile(suffix=f".{file_format}", delete=False) as tmp_file:
-                        # Download the file
-                        response = requests.get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
-                        if response.status_code != 200:
-                            return {"error": f"Failed to download HDRI: {response.status_code}"}
+                    # Download first, so a refused redirect leaves no empty temp file.
+                    response = _https_get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
+                    if response.status_code != 200:
+                        return {"error": f"Failed to download HDRI: {response.status_code}"}
 
+                    # For HDRIs, we need to save to a temporary file first
+                    # since Blender can't properly load HDR data directly from memory.
+                    # file_format is a key of the vendor's reply (checked above), so it
+                    # is a file extension and never a path.
+                    with tempfile.NamedTemporaryFile(suffix=f".{file_format}", delete=False) as tmp_file:
                         tmp_file.write(response.content)
                         tmp_path = tmp_file.name
 
@@ -922,13 +963,21 @@ class BlendMCPServer:
                             if resolution in files_data[map_type] and file_format in files_data[map_type][resolution]:
                                 file_info = files_data[map_type][resolution][file_format]
                                 file_url = file_info["url"]
+                                # A map whose URL (or redirect) is not https is skipped, like
+                                # a map that fails to download, so the others still load.
                                 if not _is_https_url(file_url):
-                                    return {"error": f"Poly Haven returned a URL that is not https for the {map_type} map"}
+                                    print(f"Skipped the {map_type} map: its URL is not https")
+                                    continue
+                                try:
+                                    response = _https_get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
+                                except ValueError as e:
+                                    print(f"Skipped the {map_type} map: {e}")
+                                    continue
 
-                                # Use NamedTemporaryFile like we do for HDRIs
+                                # Use NamedTemporaryFile like we do for HDRIs. file_format is
+                                # a key of the vendor's reply (checked above), so it is a file
+                                # extension and never a path.
                                 with tempfile.NamedTemporaryFile(suffix=f".{file_format}", delete=False) as tmp_file:
-                                    # Download the file
-                                    response = requests.get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
                                     if response.status_code == 200:
                                         tmp_file.write(response.content)
                                         tmp_path = tmp_file.name
@@ -1064,10 +1113,16 @@ class BlendMCPServer:
 
                     try:
                         # Download the main model file
-                        main_file_name = file_url.split("/")[-1]
-                        main_file_path = os.path.join(temp_dir, main_file_name)
+                        # The file name is the last part of the URL path: no query
+                        # string, and a backslash counts as a separator (on Windows
+                        # it is one, so "..\\..\\x.gltf" would climb out of the folder).
+                        url_path = urlparse(file_url).path.replace("\\", "/")
+                        main_file_name = url_path.rsplit("/", 1)[-1]
+                        main_file_path = _path_inside(temp_dir, main_file_name)
+                        if main_file_path is None:
+                            return {"error": "Poly Haven returned a model download URL with no usable file name"}
 
-                        response = requests.get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
+                        response = _https_get(file_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
                         if response.status_code != 200:
                             return {"error": f"Failed to download model: {response.status_code}"}
 
@@ -1093,7 +1148,11 @@ class BlendMCPServer:
                                 os.makedirs(os.path.dirname(include_file_path), exist_ok=True)
 
                                 # Download the included file
-                                include_response = requests.get(include_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
+                                try:
+                                    include_response = _https_get(include_url, headers=REQ_HEADERS, timeout=DOWNLOAD_TIMEOUT)
+                                except ValueError as e:
+                                    print(f"Skipped included file {include_path!r}: {e}")
+                                    continue
                                 if include_response.status_code == 200:
                                     with open(include_file_path, "wb") as f:
                                         f.write(include_response.content)
@@ -1595,6 +1654,8 @@ class BlendMCPServer:
 
     def poll_rodin_job_status_fal_ai(self, request_id: str):
         """Call the job status API to get the job status"""
+        if not _is_plain_token(request_id):
+            return {"error": "Invalid Hyper3D request id"}
         response = requests.get(
             f"https://queue.fal.run/fal-ai/hyper3d/requests/{request_id}/status",
             headers={
@@ -1683,6 +1744,8 @@ class BlendMCPServer:
 
     def import_generated_asset_main_site(self, task_uuid: str, name: str):
         """Fetch the generated asset, import into blender"""
+        if not _is_plain_token(task_uuid):
+            return {"succeed": False, "error": "Invalid Hyper3D task id"}
         response = requests.post(
             "https://hyperhuman.deemos.com/api/v2/download",
             headers={
@@ -1707,7 +1770,7 @@ class BlendMCPServer:
                     if not _is_https_url(i["url"]):
                         raise ValueError("Hyper3D returned a download URL that is not https")
                     # Download the content
-                    response = requests.get(i["url"], stream=True, timeout=DOWNLOAD_TIMEOUT)
+                    response = _https_get(i["url"], stream=True, timeout=DOWNLOAD_TIMEOUT)
                     response.raise_for_status()  # Raise an exception for HTTP errors
 
                     # Write the content to the temporary file
@@ -1752,6 +1815,8 @@ class BlendMCPServer:
 
     def import_generated_asset_fal_ai(self, request_id: str, name: str):
         """Fetch the generated asset, import into blender"""
+        if not _is_plain_token(request_id):
+            return {"succeed": False, "error": "Invalid Hyper3D request id"}
         response = requests.get(
             f"https://queue.fal.run/fal-ai/hyper3d/requests/{request_id}",
             headers={
@@ -1772,7 +1837,7 @@ class BlendMCPServer:
             if not _is_https_url(data_["model_mesh"]["url"]):
                 raise ValueError("fal.ai returned a download URL that is not https")
             # Download the content
-            response = requests.get(data_["model_mesh"]["url"], stream=True, timeout=DOWNLOAD_TIMEOUT)
+            response = _https_get(data_["model_mesh"]["url"], stream=True, timeout=DOWNLOAD_TIMEOUT)
             response.raise_for_status()  # Raise an exception for HTTP errors
 
             # Write the content to the temporary file
@@ -1993,7 +2058,7 @@ class BlendMCPServer:
                 return {"error": "Sketchfab returned a thumbnail URL that is not https"}
 
             # Download the thumbnail image
-            img_response = requests.get(thumbnail_url, timeout=30)
+            img_response = _https_get(thumbnail_url, timeout=30)
             if img_response.status_code != 200:
                 return {"error": f"Failed to download thumbnail: {img_response.status_code}"}
 
@@ -2084,7 +2149,7 @@ class BlendMCPServer:
                 return {"error": "Sketchfab returned a download URL that is not https"}
 
             # Download the model (already has timeout)
-            model_response = requests.get(download_url, timeout=60)  # 60 second timeout
+            model_response = _https_get(download_url, timeout=60)  # 60 second timeout
 
             if model_response.status_code != 200:
                 return {"error": f"Model download failed with status code {model_response.status_code}"}
@@ -2578,8 +2643,8 @@ class BlendMCPServer:
             return {"error": "Zip file not found"}
 
         # Validate URL
-        if not re.match(r'^https?://', zip_file_url, re.IGNORECASE):
-            return {"error": "Invalid URL format. Must start with http:// or https://"}
+        if not _is_https_url(zip_file_url):
+            return {"error": "Invalid URL format. Must be an https:// URL"}
 
         # Create a temporary directory
         temp_dir = tempfile.mkdtemp(prefix="tencent_obj_")
@@ -2588,7 +2653,7 @@ class BlendMCPServer:
 
         try:
             # Download ZIP file
-            zip_response = requests.get(zip_file_url, stream=True, timeout=DOWNLOAD_TIMEOUT)
+            zip_response = _https_get(zip_file_url, stream=True, timeout=DOWNLOAD_TIMEOUT)
             zip_response.raise_for_status()
             with open(zip_file_path, "wb") as f:
                 for chunk in zip_response.iter_content(chunk_size=8192):
@@ -2596,6 +2661,11 @@ class BlendMCPServer:
 
             # Unzip the ZIP
             with zipfile.ZipFile(zip_file_path, "r") as zip_ref:
+                # Refuse an archive with a member that would land outside the folder
+                # (zipfile also strips "..", but the check keeps the rule in one place).
+                for member in zip_ref.namelist():
+                    if _path_inside(temp_dir, member) is None:
+                        return {"succeed": False, "error": "Security issue: the zip contains a file outside the extraction folder"}
                 zip_ref.extractall(temp_dir)
 
             # Find the .obj file (there may be multiple, assuming the main file is model.obj)

@@ -357,7 +357,7 @@ editing tools, `get_blender_status`); the connection logic (reconnect-once-and-r
 code-execution tracebacks, batch edits); and the addon installer (Blender-directory
 resolution, install/uninstall, and a guard that the addon version matches the
 package). `tests/test_node_compat.py` also exercises `set_texture` with strict
-fake node/socket APIs for Blender 3.0–3.2, 4.x, and 5.x. It checks the resulting
+fake node/socket APIs for Blender 3.1–3.2, 4.x, and 5.x. It checks the resulting
 material links for six texture combinations per API, including ARM channel
 routing, dedicated roughness/metallic maps, separate AO, and ARM without color.
 The MCP dependency test parses version constraints so an accidental `<20` bound

@@ -272,3 +272,51 @@ def test_receive_full_response_survives_a_character_split_across_chunks():
     sock = _ChunkedSock([data[:cut], data[cut:]])
     assert conn.receive_full_response(sock) == data
 
+
+
+def test_a_reply_that_is_not_utf8_fails_at_once_not_after_the_timeout():
+    class Once(_ChunkedSock):
+        reads = 0
+
+        def recv(self, size):
+            Once.reads += 1
+            assert Once.reads == 1, "read again after bytes that can never be UTF-8"
+            return super().recv(size)
+
+    conn = server.BlenderConnection("localhost", 0)
+    with pytest.raises(Exception, match="not UTF-8") as caught:
+        conn.receive_full_response(Once([b'{"status": "success", "result": "\xff"}']))
+    assert type(caught.value) is not UnicodeDecodeError
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [b"\xff", b"\xc3\x28", b"\xe2\x28\xa1", b"\xed\xa0\x80", b"\x80", b"\xf8\x88\x80\x80\x80"],
+)
+def test_any_bad_utf8_is_an_error_even_at_the_end_of_the_buffer(bad):
+    conn = server.BlenderConnection("localhost", 0)
+    sock = _ChunkedSock([b'{"a": "' + bad])
+    with pytest.raises(Exception, match="Invalid response|not UTF-8"):
+        conn.receive_full_response(sock)
+
+
+def test_a_bad_reply_through_send_command_reads_like_the_json_error():
+    class Sock(_ChunkedSock):
+        def sendall(self, data):
+            pass
+
+    conn = server.BlenderConnection("localhost", 0, sock=Sock([b'{"status": "\xff"}']))
+    with pytest.raises(Exception) as caught:
+        conn.send_command("get_scene_info")
+    assert type(caught.value) is Exception
+    assert str(caught.value).startswith("Invalid response from Blender: ")
+    assert conn.sock is None
+
+
+def test_a_connection_closed_in_the_middle_of_a_character_is_an_incomplete_reply():
+    data = json.dumps({"name": "caf\u00e9"}, ensure_ascii=False).encode("utf-8")
+    cut = data.index("\u00e9".encode("utf-8")) + 1
+    conn = server.BlenderConnection("localhost", 0)
+    with pytest.raises(Exception, match="Incomplete JSON") as caught:
+        conn.receive_full_response(_ChunkedSock([data[:cut]]))  # then the peer closes
+    assert type(caught.value) is Exception

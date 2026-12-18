@@ -116,7 +116,7 @@ All tests run without Blender. `tests/conftest.py` installs a fake `bpy`, `mathu
 ## Adding a tool end to end
 
 1. Add the handler method on `BlendMCPServer` and register it in the `handlers` map in `_execute_command_internal` (inside the matching integration block if it belongs to one).
-2. Add the `@mcp.tool()` function in `server.py`. It calls `get_blender_connection()`, then `blender.send_command("<command>", {...})`, formats the result, and catches exceptions into a readable string. Write the docstring for the model.
+2. Add the tool function in `server.py`, registered with `@tool(**_PRESET)` and never `@mcp.tool()` (see Annotations in [tools.md](tools.md) for the presets). It calls `get_blender_connection()`, then `blender.send_command("<command>", {...})`, formats the result, and catches exceptions into a readable string. Write the docstring for the model.
 3. Add tests under `tests/`, and a case in `tests/test_node_compat.py` if it builds shader nodes.
 4. Document it in [tools.md](tools.md) and add a `CHANGELOG.md` line under `[Unreleased]`.
 5. Smoke-test in Blender and name the version in the pull request.

@@ -12,7 +12,11 @@ the oracles, so the structured tests can reuse them without going through bytes.
 The add-on is imported through a fake `bpy` (`fuzz/fakes.py`) and talks to a
 scripted fake `requests`, so nothing here needs Blender or the network. Anything
 the add-on writes is confined to a scratch folder: its `open` and `os.makedirs`
-are swapped for guards that refuse, and record, any path outside that folder.
+are swapped for guards that refuse, and record, any path outside that folder. What
+bypasses those two (`zipfile.extractall`, `tempfile.NamedTemporaryFile`) is checked
+afterwards by listing the case folder: the system temp folder is redirected into it,
+and any file that is not inside an unpack folder (a `mkdtemp` result or the folder of
+temporary files) counts as having escaped.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from fuzz.fakes import install_fake_bpy
 
@@ -351,6 +355,10 @@ class FakeResponse:
         self.status_code = status
         self.content = content
         self.headers = headers or {}
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
     def json(self):
         try:
@@ -378,6 +386,9 @@ class FakeTimeout(Exception):
     pass
 
 
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
 class Sandbox:
     """One scripted run of the add-on: fake network, fake Blender, confined files."""
 
@@ -390,16 +401,31 @@ class Sandbox:
         self.violations: list[str] = []
         self.root = scratch() / f"case-{_cases}"
         self.work = self.root / "a" / "b" / "work"
-        self.work.mkdir(parents=True)
+        # Temporary files (NamedTemporaryFile) and unpack folders (mkdtemp) are made
+        # in the work folder; everything else in it, and everything above it, is an escape.
+        self.tmpfiles = self.work / "tmpfiles"
+        self.tmpfiles.mkdir(parents=True)
+        self.unpacks: list[Path] = [self.tmpfiles]
         self._real_open = open
 
     # -- the fake network
     def _request(self, method):
+        """Like `requests`: a redirect is followed unless the caller passes
+        `allow_redirects=False`, and every hop is recorded as a call of its own, so
+        a hop to a URL that is not https shows up in `calls` for the oracles."""
+
         def request(url, **kwargs):
-            call = SimpleNamespace(method=method, url=str(url), kwargs=kwargs)
-            self.calls.append(call)
-            reply_ = self.route(call)
-            return reply_ if reply_ is not None else FakeResponse(404)
+            follow = kwargs.get("allow_redirects", True)
+            for _hop in range(31):
+                call = SimpleNamespace(method=method, url=str(url), kwargs=kwargs)
+                self.calls.append(call)
+                reply_ = self.route(call)
+                reply_ = reply_ if reply_ is not None else FakeResponse(404)
+                location = reply_.headers.get("Location")
+                if not (follow and reply_.status_code in _REDIRECTS and location):
+                    return reply_
+                url = urljoin(str(url), location)
+            raise FakeHTTPError("too many redirects")
 
         return request
 
@@ -426,7 +452,7 @@ class Sandbox:
     def _mkdtemp(self, *args, **kwargs):
         folder = self.work / f"t{len(self.imports)}-{len(os.listdir(self.work))}"
         folder.mkdir()
-        self.made = folder
+        self.unpacks.append(folder)
         return str(folder)
 
     def _importer(self, name):
@@ -461,6 +487,7 @@ class Sandbox:
         enter(mock.patch.object(addon, "open", self._guarded_open, create=True))
         enter(mock.patch.object(addon, "os", GuardedOs()))
         enter(mock.patch.object(tempfile, "mkdtemp", self._mkdtemp))
+        enter(mock.patch.object(tempfile, "tempdir", str(self.tmpfiles)))
         enter(mock.patch.object(addon.bpy.app, "version", (4, 2, 0), create=True))
         for key, value in (
             ("blendermcp_sketchfab_api_key", SKETCHFAB_TOKEN),
@@ -480,18 +507,22 @@ class Sandbox:
         return False
 
     def _escaped_files(self) -> list[str]:
-        """Anything under the case folder that is not inside the work folder."""
+        """Anything under the case folder that is not inside an unpack folder.
+
+        The two folders above the work folder, and the work folder itself, are the
+        only other things that may exist. A file directly in the work folder is one
+        level above an unpack folder: a write to `../x` from there.
+        """
+        allowed = {self.root / "a", self.work.parent, self.work}
         found = []
         for current, folders, files in os.walk(self.root):
-            current_path = Path(current)
-            if current_path == self.work:
+            here = Path(current)
+            if here in self.unpacks:
                 folders.clear()
                 continue
             for name in (*folders, *files):
-                path = current_path / name
-                if path in (self.root / "a", self.work.parent) or self.work in path.parents:
-                    continue
-                if path != self.work:
+                path = here / name
+                if path not in allowed and path not in self.unpacks:
                     found.append(str(path.relative_to(self.root)))
         return found
 
@@ -548,8 +579,14 @@ def check_only_https_requests(box: Sandbox) -> None:
 
 
 def run_provider(kind: int, status: int, body: bytes):
-    """One vendor reply, through the add-on method that reads it."""
-    kind %= 6
+    """One vendor reply, through the add-on method that reads it.
+
+    Kinds 0 to 5 are the Poly Haven, Sketchfab and Hunyuan3D calls; 6 and 7 are the
+    two Hyper3D imports (fal.ai, main site). Those two do not catch a reply that is
+    not JSON themselves: the command dispatcher does, and turns it into an error, so
+    that is done here too.
+    """
+    kind %= 8
     requests_made = []
 
     def route(call):
@@ -575,8 +612,18 @@ def run_provider(kind: int, status: int, body: bytes):
             result = instance.get_sketchfab_model_preview("abc123")
         elif kind == 4:
             result = instance.poll_hunyuan_job_status_ai("job_1")
-        else:
+        elif kind == 5:
             result = instance.download_sketchfab_model("abc123")
+        else:
+            method = (
+                instance.import_generated_asset_fal_ai
+                if kind == 6
+                else instance.import_generated_asset_main_site
+            )
+            try:
+                result = method("task-0123-abcd", "thing")
+            except Exception as exc:  # what _execute_command_internal does
+                result = {"error": f"{type(exc).__name__}: {exc}"}
     return kind, box, result
 
 
@@ -604,6 +651,16 @@ def _named_download_url(parsed):
         return None
 
 
+def _named_rodin_url(parsed, kind: int):
+    """The download URL a Hyper3D reply names: fal.ai (6) or the main site (7)."""
+    try:
+        if kind == 6:
+            return parsed["model_mesh"]["url"]
+        return next(i["url"] for i in parsed["list"] if i["name"].endswith(".glb"))
+    except (KeyError, TypeError, AttributeError, StopIteration):
+        return None
+
+
 def check_provider(kind: int, status: int, body: bytes) -> None:
     """A vendor reply gives the documented shape, or an error object."""
     kind, box, result = run_provider(kind, status, body)
@@ -616,6 +673,8 @@ def check_provider(kind: int, status: int, body: bytes) -> None:
         named = _chosen_thumbnail_url(parsed)
     elif status == 200 and kind == 5:
         named = _named_download_url(parsed)
+    elif status == 200 and kind in (6, 7):
+        named = _named_rodin_url(parsed, kind)
     if named and not _https_with_host(named):
         _expect("error" in result, f"a vendor URL that is not https was fetched: {named!r}")
         _expect(len(box.calls) == 1, f"a second request after a URL that is not https: {named!r}")
@@ -643,13 +702,119 @@ def check_provider(kind: int, status: int, body: bytes) -> None:
     elif kind == 5:
         _expect(result.get("success") is True and box.imports, "a download with no import")
         _expect(len(box.calls) == 2, "a download that did not fetch exactly one archive")
+    elif kind in (6, 7):
+        _expect(result.get("succeed") is True and box.imports, "an import that imported nothing")
     else:
         _expect(_same(result, parsed), "the poll reply was altered")
 
 
+# ------------------------------------------------- downloads that redirect ----
+
+# Every place the add-on downloads from a URL a vendor named. The first request to
+# that URL answers with a redirect, and the oracle checks where it may lead.
+REDIRECT_SITES = [
+    "sketchfab_thumbnail", "sketchfab_download", "rodin_fal", "rodin_main",
+    "polyhaven_hdri", "polyhaven_texture", "polyhaven_model", "polyhaven_include",
+    "hunyuan_zip",
+]  # fmt: skip
+HOP = "https://cdn.example/start"
+
+
+def run_redirect(site: str, location: str, code: int = 302):
+    """Run one download site against a URL that redirects to `location`."""
+
+    def route(call):
+        url = call.url
+        if url == HOP:
+            return FakeResponse(code, b"", {"Location": location})
+        if url.startswith("https://api.sketchfab.com/") and url.endswith("/download"):
+            return FakeResponse(200, _json_bytes({"gltf": {"url": HOP}}))
+        if url.startswith("https://api.sketchfab.com/"):
+            body = {"thumbnails": {"images": [{"url": HOP, "width": 640}]}}
+            return FakeResponse(200, _json_bytes(body))
+        if url.startswith("https://queue.fal.run/"):
+            return FakeResponse(200, _json_bytes({"model_mesh": {"url": HOP}}))
+        if url.startswith("https://hyperhuman.deemos.com/"):
+            return FakeResponse(200, _json_bytes({"list": [{"name": "m.glb", "url": HOP}]}))
+        if url == "https://api.polyhaven.com/files/chair":
+            listing = {
+                "polyhaven_hdri": {"hdri": {"1k": {"hdr": {"url": HOP}}}},
+                "polyhaven_texture": {"color": {"1k": {"jpg": {"url": HOP}}}},
+                "polyhaven_model": polyhaven_files(HOP),
+                "polyhaven_include": polyhaven_files(
+                    "https://dl.polyhaven.org/m.gltf", {"textures/d.png": {"url": HOP}}
+                ),
+            }[site]
+            return FakeResponse(200, _json_bytes(listing))
+        if url.startswith("https://"):
+            return FakeResponse(200, b"data")
+        return None
+
+    instance = addon.BlendMCPServer()
+    with Sandbox(route) as box:
+        try:
+            if site == "sketchfab_thumbnail":
+                result = instance.get_sketchfab_model_preview("abc123")
+            elif site == "sketchfab_download":
+                result = instance.download_sketchfab_model("abc123")
+            elif site == "rodin_fal":
+                result = instance.import_generated_asset_fal_ai("task-0123-abcd", "thing")
+            elif site == "rodin_main":
+                result = instance.import_generated_asset_main_site("task-0123-abcd", "thing")
+            elif site == "hunyuan_zip":
+                result = instance.import_generated_asset_hunyuan_ai("thing", HOP)
+            else:
+                kind = {"hdri": "hdris", "texture": "textures"}.get(site[10:], "models")
+                fmt = {"hdris": "hdr", "textures": "jpg"}.get(kind, "gltf")
+                result = instance.download_polyhaven_asset("chair", kind, "1k", fmt)
+        except Exception as exc:  # what _execute_command_internal does
+            result = {"error": f"{type(exc).__name__}: {exc}"}
+    return box, result
+
+
+def _json_bytes(value) -> bytes:
+    return json.dumps(value).encode()
+
+
+def check_redirect(site: str, location: str, code: int = 302) -> None:
+    """A download that redirects is followed over https only, at every hop.
+
+    A redirect to anything but an absolute https URL is refused: the answer is an
+    error (a Poly Haven included file is skipped instead), the redirect target is
+    never requested, and no request in the whole run used another scheme.
+    """
+    box, result = run_redirect(site, location, code)
+    check_confined(box)
+    check_only_https_requests(box)
+    # Not _check_dict_result: a texture that does download reports a Blender material
+    # name, which is a mock here.
+    _expect(isinstance(result, dict), f"a result that is not an object: {type(result).__name__}")
+    try:
+        target = urljoin(HOP, location)
+    except ValueError:
+        target = None
+    if target is None or not _https_with_host(target):
+        if site != "polyhaven_include":
+            _expect("error" in result, f"{site} followed a redirect to {location!r}")
+        _expect(
+            all(call.url != target for call in box.calls),
+            f"{site} requested the target of a refused redirect: {location!r}",
+        )
+
+
 def provider(data: bytes) -> None:
-    """A vendor's JSON reply. Byte 0 picks the call (0 to 5), byte 1 the HTTP status."""
-    kind, status = (data[0], _STATUS[data[1] % len(_STATUS)]) if len(data) > 1 else (0, 200)
+    """A vendor's reply, through the call that reads it.
+
+    Byte 0 picks the call: 0 to 7 a JSON reply (byte 1 is the HTTP status, the rest
+    the body), 8 and up a download that redirects (byte 1 picks the redirect status,
+    the rest is the Location header).
+    """
+    kind = data[0] % (8 + len(REDIRECT_SITES)) if data else 0
+    if kind >= 8:
+        code = _REDIRECTS[data[1] % len(_REDIRECTS)] if len(data) > 1 else 302
+        check_redirect(REDIRECT_SITES[kind - 8], _text(data[2:]), code)
+        return
+    status = _STATUS[data[1] % len(_STATUS)] if len(data) > 1 else 200
     check_provider(kind, status, data[2:])
 
 
@@ -771,12 +936,15 @@ def check_polyhaven_files(files_data) -> None:
 
 def check_vendor_url_refused(url: str) -> None:
     """A vendor reply that names a URL that is not https gets an error, and no request
-    goes to that URL. Covers the Sketchfab thumbnail and download, and Poly Haven's
-    model, include, HDRI and texture files. Driven by the property tests."""
+    goes to that URL. Covers the Sketchfab thumbnail and download, both Hyper3D
+    imports, and Poly Haven's model, include, HDRI and texture files. Driven by the
+    property tests."""
     _expect(not _https_with_host(url), f"{url!r} is not a hostile URL")
     preview = json.dumps({"thumbnails": {"images": [{"url": url, "width": 640}]}}).encode()
     download = json.dumps({"gltf": {"url": url}}).encode()
-    for kind, body in ((3, preview), (5, download)):
+    rodin_fal = json.dumps({"model_mesh": {"url": url}}).encode()
+    rodin_main = json.dumps({"list": [{"name": "m.glb", "url": url}]}).encode()
+    for kind, body in ((3, preview), (5, download), (6, rodin_fal), (7, rodin_main)):
         _, box, result = run_provider(kind, 200, body)
         _expect("error" in result, f"kind {kind} accepted the URL {url!r}")
         _expect(all(call.url != url for call in box.calls), f"a request was made to {url!r}")
@@ -816,11 +984,13 @@ _HOSTS = {
     "sketchfab_download": {"api.sketchfab.com", "cdn.example"},
     "polyhaven": {"api.polyhaven.com"},
     "rodin_status": {"queue.fal.run"},
+    "rodin_import_fal": {"queue.fal.run", "cdn.example"},
+    "rodin_import_main": {"hyperhuman.deemos.com", "cdn.example"},
 }
-_TOKEN_HOST = {
-    "sketchfab_preview": ("api.sketchfab.com", SKETCHFAB_TOKEN),
-    "sketchfab_download": ("api.sketchfab.com", SKETCHFAB_TOKEN),
-    "rodin_status": ("queue.fal.run", HYPER3D_TOKEN),
+# Each API token and the only hosts it may be sent to.
+_TOKEN_HOSTS = {
+    SKETCHFAB_TOKEN: {"api.sketchfab.com"},
+    HYPER3D_TOKEN: {"queue.fal.run", "hyperhuman.deemos.com"},
 }
 
 
@@ -833,6 +1003,10 @@ def run_ids(kind: str, ident: str):
             body = {"thumbnails": {"images": [{"url": "https://cdn.example/t.png", "width": 640}]}}
         elif kind == "sketchfab_download":
             body = {"gltf": {"url": "https://cdn.example/m.zip"}}
+        elif kind == "rodin_import_fal":
+            body = {"model_mesh": {"url": "https://cdn.example/m.glb"}}
+        elif kind == "rodin_import_main":
+            body = {"list": [{"name": "m.glb", "url": "https://cdn.example/m.glb"}]}
         else:
             body = {}
         return FakeResponse(200, json.dumps(body).encode())
@@ -845,15 +1019,23 @@ def run_ids(kind: str, ident: str):
             instance.download_sketchfab_model(ident, normalize_size=False)
         elif kind == "polyhaven":
             instance.download_polyhaven_asset(ident, "hdris", "1k", "hdr")
+        elif kind == "rodin_import_fal":
+            instance.import_generated_asset_fal_ai(ident, "thing")
+        elif kind == "rodin_import_main":
+            instance.import_generated_asset_main_site(ident, "thing")
         else:
             instance.poll_rodin_job_status_fal_ai(ident)
     return box
 
 
 def check_ids(kind: str, ident: str) -> None:
-    """An id from a tool call goes into a URL: the host stays the vendor's, the
-    scheme stays https, and the API token is only ever sent to the vendor's host."""
+    """An id from a tool call goes into a URL (and a temporary file name): the host
+    stays the vendor's, the scheme stays https, the API token is only ever sent to
+    the vendor's host, and an id that is not a plain token makes no request at all."""
     box = run_ids(kind, ident)
+    if not _UID_TOKEN.fullmatch(ident):
+        made = box.calls[0].url if box.calls else None
+        _expect(not box.calls, f"a request was made for the id {ident!r}: {made}")
     for call in box.calls:
         parts = urlsplit(call.url)
         _expect(parts.scheme == "https", f"a request over {parts.scheme!r}")
@@ -864,12 +1046,17 @@ def check_ids(kind: str, ident: str) -> None:
         sent_auth = " ".join(
             str(v) for k, v in dict(headers).items() if k.lower() == "authorization"
         )
-        for host, token in _TOKEN_HOST.values():
+        for token, hosts in _TOKEN_HOSTS.items():
             if token in sent_auth:
-                _expect(parts.hostname == host, f"a token for {host} was sent to {parts.hostname}")
+                _expect(
+                    parts.hostname in hosts, f"a token for {hosts} was sent to {parts.hostname}"
+                )
 
 
-_ID_KINDS = ["sketchfab_preview", "sketchfab_download", "polyhaven", "rodin_status"]
+_ID_KINDS = [
+    "sketchfab_preview", "sketchfab_download", "polyhaven", "rodin_status",
+    "rodin_import_fal", "rodin_import_main",
+]  # fmt: skip
 
 
 def ids(data: bytes) -> None:
@@ -878,7 +1065,7 @@ def ids(data: bytes) -> None:
     check_ids(kind, data[1:].decode("utf-8", "replace").replace("\x00", ""))
 
 
-_UID_TOKEN = re.compile(r"[A-Za-z0-9_-]+")
+_UID_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def check_uid_strict(uid: str) -> None:

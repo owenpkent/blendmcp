@@ -2,7 +2,7 @@
 
 blendmcp reads four kinds of input it did not write: replies from the Blender add-on, commands that reach the add-on's socket, replies and downloads from the asset vendors (Poly Haven, Sketchfab, Hyper3D Rodin, Hunyuan3D), and arguments chosen by a model. The fuzz harness in `fuzz/` throws malformed and hostile versions of each at the code that reads them and checks what comes back.
 
-None of it needs Blender or the network. The add-on is imported through a fake `bpy` (`fuzz/fakes.py`, shared with `tests/conftest.py`) and talks to a scripted fake `requests`. While a target runs, the add-on's `open` and `os.makedirs` are replaced by guards that refuse, and record, any path outside a scratch folder, so a hostile name cannot touch the real file system.
+None of it needs Blender or the network. The add-on is imported through a fake `bpy` (`fuzz/fakes.py`, shared with `tests/conftest.py`) and talks to a scripted fake `requests`. While a target runs, the add-on's `open` and `os.makedirs` are replaced by guards that refuse, and record, any path outside a scratch folder, and the scratch folder is inspected afterwards for anything written beside the unpack folder, which also covers writes made through `zipfile` and `tempfile`.
 
 ## What is covered
 
@@ -29,7 +29,7 @@ Not covered, on purpose: `execute_code` runs arbitrary Python by design, and the
 2. **Property tests, on every pull request and nightly.** The same file drives each target with random and mutated bytes, and drives the oracles with structured values (JSON trees, zip files with hostile member names, versions built from parts) using Hypothesis. Pull requests run a fixed set of examples, so a red build is the change's fault. The nightly run draws 30 times as many, at random, on Ubuntu and Windows.
 3. **Coverage-guided fuzzing, nightly.** The `Fuzz` workflow runs each target under Atheris for ten minutes. The corpus each run evolves is saved and restored, so every night starts from the last one's coverage. Atheris has no Windows build, which is why the property tests also run on Windows: the path checks are where the two systems differ most.
 
-A finding opens an issue named for the target. The issue links the run and holds nothing else: the repository is public, and a finding can be a security bug that is not fixed yet. The input and the log are in the run's artifact.
+A finding opens an issue named for the target. The issue links the run and holds nothing else, which keeps the input out of notifications and search. It is not private: the repository is public, so anyone signed in to GitHub can read the run's log and download its artifact. Treat a nightly finding as public from the moment it is found, and fix it promptly.
 
 ## Running it
 
@@ -88,13 +88,21 @@ The harness was written on 2026-12-17. Fixed in the same change, each with a uni
 - `_version_key` took `int()`'s idea of a number: `-1`, `+4.1`, `1_0`, ` 4.1` and digits from other scripts counted as Blender version folders (`install_addon.py`).
 - `download_sketchfab_model` and `get_sketchfab_model_preview` put the model uid into the API URL as given, so a uid of `../..` or `x?y=1` changed which endpoint was called with the user's token. The download also wrote the archive to `{temp_dir}/{uid}.zip`, so a uid with enough `../` wrote it outside the temporary folder. Both now refuse a uid that is not a plain token before any request (`_is_sketchfab_uid` in `addon.py`).
 - `download_polyhaven_asset` joined every key of a model's `include` listing onto the temporary folder. A key such as `../../x` or an absolute path, which the vendor's reply controls, wrote outside the folder. Such a file is now skipped (`_path_inside` in `addon.py`).
-- The add-on requested whatever URL a vendor's reply named: a Sketchfab thumbnail or download URL, a Poly Haven file or included-file URL, a Hyper3D Rodin download URL. A reply naming `http://`, `ftp://`, `file:` or a bare path was fetched as given. Each now has to be an absolute https URL with a host, or the method returns an error (a Poly Haven included file is skipped) and no request is made (`_is_https_url` in `addon.py`). The `provider` and `archive` oracles and a property test over hostile URLs check it. The Hunyuan3D zip URL is passed in by the caller, not named by a vendor reply, and still allows http.
+- The add-on requested whatever URL a vendor's reply named: a Sketchfab thumbnail or download URL, a Poly Haven file or included-file URL, a Hyper3D Rodin download URL. A reply naming `http://`, `ftp://`, `file:` or a bare path was fetched as given. Each now has to be an absolute https URL with a host, or the method returns an error (a Poly Haven included file is skipped) and no request is made (`_is_https_url` in `addon.py`). The `provider` and `archive` oracles and a property test over hostile URLs check the Poly Haven and Sketchfab sites; the Hyper3D imports and the Hunyuan3D zip URL are covered by unit tests in `tests/test_addon_downloads.py`.
 
 The first Atheris run, on the pull request that added the harness, found one more bug and two harness faults:
 
 - `_process_bbox` raised `OverflowError` for a bbox mixing a float with an integer too large for a float. It now raises `ValueError` (`server.py`).
 - The `command` oracle expected one answer per JSON value, but a bare number cut into pieces is several values (`33` is `3` and then `3`). The oracle now leaves bare numbers out; the server only sends objects.
 - The `provider` sandbox picked the thumbnail request by how its URL looked, so a thumbnail URL of `htg` got the API reply instead of the image. It now goes by request order.
+
+An independent review of the harness and the checks it guards found more, fixed with tests:
+
+- The main Poly Haven model file was named after the last piece of its URL, so on Windows a URL ending in `..\..\evil.gltf` wrote outside the download folder. The name now comes from the URL path alone and must stay inside the folder (`_path_inside`).
+- The https check covered only the first request: a redirect to `http://` or to an internal address was followed. Every vendor download now goes through `_https_get`, which follows redirects itself and checks each hop.
+- The Hunyuan3D zip URL accepted `http://`, and its archive was extracted without the member check the Sketchfab import has. It now requires https and checks every member.
+- A Hyper3D task or request id and a Poly Haven asset id went into a temporary file name or an API URL unchecked. They must now be plain tokens (`_is_plain_token`).
+- The sandbox did not notice a write exactly one level above the unpack folder, and several call sites had no test that would fail if the check were removed (the Sketchfab preview uid, both Hyper3D imports, the integration toggles).
 
 ## Open findings
 

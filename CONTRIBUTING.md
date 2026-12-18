@@ -35,7 +35,7 @@ Read [docs/architecture.md](docs/architecture.md) before touching code. It is sh
 ## Adding a tool
 
 1. Add a handler method to `BlendMCPServer` in `src/blendmcp/addon.py` and register it in the `handlers` map in `_execute_command_internal` (inside the matching integration block if it needs one).
-2. Add the `@mcp.tool()` function in `src/blendmcp/server.py`. The docstring is what Claude reads; write it for the model and state units (radians, 0..1 colors, Blender units).
+2. Add the tool function in `src/blendmcp/server.py`, registered with `@tool(**_PRESET)` (never `@mcp.tool()`, which skips the one-at-a-time wrapper, the error text and the annotations). Pick the preset that states what the tool can do: `_READ`, `_EDIT`, `_DESTRUCTIVE`, or their `_WEB_` forms for a tool that reaches an outside service. The docstring is what Claude reads; write it for the model and state units (radians, 0..1 colors, Blender units).
 3. Add tests in `tests/` (see `tests/test_tools.py` for tools and `tests/test_node_compat.py` for node-graph work).
 4. Document it in [docs/tools.md](docs/tools.md) and add a line under `[Unreleased]` in `CHANGELOG.md`.
 5. Smoke-test in a real Blender and name the version in your PR.

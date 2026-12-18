@@ -172,3 +172,87 @@ def test_version_key_accepts_only_ascii_dotted_digits(name):
 def test_version_key_keeps_leading_zeros_numeric():
     assert ia._version_key("04.01") == (4, 1)
 
+
+
+# --- the minimum Blender version ---
+
+
+def test_the_installer_minimum_is_the_addons_declared_minimum():
+    from blendmcp import addon
+
+    assert tuple(addon.bl_info["blender"][:2]) == ia.MIN_BLENDER_VERSION
+
+
+@pytest.mark.parametrize(
+    ("name", "supported"),
+    [
+        ("3.1", True), ("3.6", True), ("4.2", True), ("5.0", True), ("3.1.0", True),
+        ("3.0", False), ("2.93", False), ("2.8", False), ("3", False), ("4", True),
+        ("notes", False), ("", False),
+    ],
+)  # fmt: skip
+def test_is_supported_version(name, supported):
+    assert ia.is_supported_version(name) is supported
+
+
+@pytest.fixture
+def old_and_new(tmp_path, monkeypatch):
+    base = tmp_path / "Blender"
+    for name in ["2.93", "3.0", "3.6", "4.2"]:
+        (base / name).mkdir(parents=True)
+    monkeypatch.setattr(ia, "config_base_dirs", lambda: [base])
+    return base
+
+
+def _installed(base, name):
+    return (base / name / "scripts" / "addons" / ia.INSTALLED_ADDON_NAME).exists()
+
+
+def test_all_skips_older_folders_with_a_note(old_and_new, capsys):
+    assert ia.main(["--all"]) == 0
+    out = capsys.readouterr().out
+    assert [_installed(old_and_new, v) for v in ("2.93", "3.0", "3.6", "4.2")] == [
+        False, False, True, True
+    ]
+    assert "Skipping Blender 2.93" in out and "Skipping Blender 3.0" in out
+
+
+def test_discovery_picks_the_newest_supported_folder_and_skips_older_ones(
+    old_and_new, tmp_path, monkeypatch, capsys
+):
+    only_old = tmp_path / "Old"
+    for name in ["2.93", "3.0"]:
+        (only_old / name).mkdir(parents=True)
+    monkeypatch.setattr(ia, "config_base_dirs", lambda: [only_old])
+    assert ia.main([]) == 1
+    captured = capsys.readouterr()
+    assert "3.1 or newer" in captured.err and "2.93" in captured.err
+    assert not _installed(only_old, "3.0")
+
+
+def test_an_explicit_version_below_the_minimum_fails_with_a_clear_message(old_and_new, capsys):
+    for version in ("3.0", "2.93"):
+        assert ia.main(["--blender-version", version]) == 1
+        err = capsys.readouterr().err
+        assert f"Blender {version} is older than 3.1" in err
+        assert not _installed(old_and_new, version)
+
+
+def test_an_explicit_supported_version_still_installs(old_and_new):
+    assert ia.main(["--blender-version", "3.6"]) == 0
+    assert _installed(old_and_new, "3.6") and not _installed(old_and_new, "4.2")
+
+
+def test_uninstall_still_reaches_an_old_folder(old_and_new):
+    for name in ("2.93", "3.0", "4.2"):  # an earlier install left copies behind
+        ia.install_into(old_and_new / name, ia.packaged_addon_path())
+    assert ia.main(["--uninstall", "--blender-version", "2.93"]) == 0
+    assert not _installed(old_and_new, "2.93") and _installed(old_and_new, "3.0")
+    assert ia.main(["--uninstall", "--all"]) == 0
+    assert not any(_installed(old_and_new, v) for v in ("2.93", "3.0", "4.2"))
+
+
+def test_list_still_shows_every_folder(old_and_new, capsys):
+    assert ia.main(["--list"]) == 0
+    out = capsys.readouterr().out
+    assert "2.93" in out and "4.2" in out
