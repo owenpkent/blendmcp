@@ -7,7 +7,7 @@ Claude (MCP client)
    |  stdio (MCP protocol)
    v
 blendmcp server                           src/blendmcp/server.py
-   |  FastMCP tools, one persistent TCP connection
+   |  MCP tools, one persistent TCP connection
    |  JSON commands, JSON responses
    v
 BlendMCP add-on, inside Blender           src/blendmcp/addon.py
@@ -98,7 +98,7 @@ The sidebar panel (`BLENDERMCP_PT_Panel`, tab **BlendMCP**) holds the port, the 
 
 ## Version handshake
 
-`get_blender_status` sends `get_addon_version`, which returns `bl_info["version"]` as a list, and compares it with the server's package version. An add-on that does not know the command, or reports an older version, produces a hint telling the user to run `uv tool upgrade blendmcp && blendmcp install-addon`. Version numbers live in `pyproject.toml`, `src/blendmcp/__init__.py` and `bl_info` in `addon.py`, and a test keeps them in agreement (see [releasing.md](releasing.md)).
+`get_blender_status` sends `get_addon_version`, which returns `bl_info["version"]` as a list, and compares it with the server's package version. An add-on that does not know the command, or reports an older version, produces a hint telling the user to run `uv tool upgrade blendmcp && blendmcp install-addon`. The version is written in `pyproject.toml` and in `bl_info` in `addon.py`; `__version__` follows `pyproject.toml` through the package metadata. A test keeps them in agreement (see [releasing.md](releasing.md)).
 
 ## Integrations
 

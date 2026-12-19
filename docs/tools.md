@@ -101,7 +101,7 @@ Transform an existing object. Only the fields you pass are changed.
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `name` | str | required | |
-| `location` | [float, float, float] | None | World location |
+| `location` | [float, float, float] | None | World location, or relative to the parent if the object has one |
 | `rotation` | [float, float, float] | None | Radians |
 | `scale` | [float, float, float] | None | |
 | `visible` | bool | None | `true` shows, `false` hides |
@@ -187,7 +187,7 @@ Returns a text list of categories with asset counts, most populous first. If Pol
 | `asset_type` | str | `"all"` | `hdris`, `textures`, `models` or `all` |
 | `categories` | str | None | Comma-separated categories |
 
-Returns text with the total number of matches and **up to 20 assets**, most downloaded first, each with its name, ID, type, categories and download count. Use the ID with `download_polyhaven_asset`.
+Returns text with the total number of matches and **up to 20 assets**, each with its name, ID, type, categories and download count. The 20 are the first ones Poly Haven returns, sorted by downloads, and not the 20 most downloaded overall; narrow a broad search with `categories`. Use the ID with `download_polyhaven_asset`.
 
 ### `download_polyhaven_asset`
 
@@ -198,9 +198,11 @@ Download and import an asset.
 | `asset_id` | str | required | From `search_polyhaven_assets` |
 | `asset_type` | str | required | `hdris`, `textures` or `models` |
 | `resolution` | str | `"1k"` | For example `1k`, `2k`, `4k`; must exist for the asset |
-| `file_format` | str | None | Defaults to `hdr` for HDRIs, `jpg` for textures, `gltf` for models. Models also accept `glb`, `fbx`, `obj`, `blend`. |
+| `file_format` | str | None | Defaults to `hdr` for HDRIs, `jpg` for textures, `gltf` for models. HDRIs also come as `exr`, models as `fbx` and `blend`. |
 
-An HDRI is packed into the `.blend` file and set as the world environment. A texture creates a material (named in the reply) with its maps connected the way `set_texture` connects them. A model is imported into the current scene. Returns a success message, or an error if the resolution or format is not available.
+An HDRI is packed into the `.blend` file as an image named `HDRI: <asset id>.<format>` and set as the world environment, replacing the world's nodes. If the file cannot be read as an image, the tool returns an error and leaves the world as it was. A texture creates a material (named in the reply) with its maps connected the way `set_texture` connects them. A model is imported into the current scene, and the add-on tries to pack its textures into the `.blend` file. A texture that cannot be packed is skipped without failing the import, so a success message does not confirm that every texture was kept. Returns a success message, or an error if the resolution or format is not available.
+
+Downloads are https only, redirects included. A texture map or a model's extra file that breaks this rule is skipped; an HDRI or a main model file returns an error.
 
 ### `set_texture`
 
@@ -211,7 +213,7 @@ Apply a previously downloaded Poly Haven texture to an object.
 | `object_name` | str | required | |
 | `texture_id` | str | required | Must already be downloaded with `download_polyhaven_asset` (`asset_type="textures"`) |
 
-Builds a new material from the texture's maps (including ARM maps) and assigns it. Returns the material name, the maps used, the node count, and each texture node with its image and connections.
+Builds a new material named `<texture id>_material_<object name>` from the texture's maps (including ARM maps) and replaces the object's materials with it. Images are found by name alone: `<texture id>_<map>`, as `download_polyhaven_asset` names them. If no image in the file has such a name, it returns an error and changes nothing; `brick_floor` does not match `brick_floor_02_Diffuse.jpg`. Any other image named that way counts as a map, though. With an unrelated `concrete_reference.png` in the file, asking for `concrete` succeeds and replaces the object's materials with one that has no usable map. Returns the material name, the maps used, the node count, and each texture node with its image and connections.
 
 ---
 
@@ -268,7 +270,7 @@ No parameters. Returns a message saying whether the integration is enabled, the 
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `text_prompt` | str | required | Short description in English |
-| `bbox_condition` | [float, float, float] | None | Ratio of [length, width, height]; normalised to a maximum of 100 |
+| `bbox_condition` | [float, float, float] | None | Ratio of [length, width, height], all above zero. Scaled so the largest value is 100, then cut to whole numbers: `[1, 2, 4]` is sent as `[25, 50, 100]`. A very uneven ratio can cut a value to 0. |
 
 Returns JSON with `task_uuid` and `subscription_key` in `MAIN_SITE` mode. In `FAL_AI` mode the service's reply is returned as JSON, and carries the `request_id` used by the later steps. The generated model has a normalised size, so rescale after importing.
 
@@ -289,7 +291,7 @@ Give exactly one of the two image parameters, even for a single image (wrap it i
 | `subscription_key` | str | None | `MAIN_SITE` mode, from the generate step |
 | `request_id` | str | None | `FAL_AI` mode, from the generate step |
 
-`MAIN_SITE` returns a list of statuses; the task is done when all are `Done`, and `Failed` means it failed. `FAL_AI` returns a status: `COMPLETED`, `IN_PROGRESS` or `IN_QUEUE`, anything else may be a failure. Poll until the status is final.
+`MAIN_SITE` returns `{"status_list": [...]}`; the task is done when all are `Done`. `Failed` and `Canceled` are final too. `FAL_AI` returns a status: `COMPLETED`, `IN_PROGRESS` or `IN_QUEUE`, anything else may be a failure. Poll until the status is final.
 
 ### `import_generated_asset`
 
@@ -309,7 +311,7 @@ Needs **Use Tencent Hunyuan 3D model generation** on. `OFFICIAL_API` mode needs 
 
 ### `get_hunyuan3d_status`
 
-No parameters. Returns a message saying whether the integration is enabled and in which mode.
+No parameters. Returns a message saying whether the integration is ready to use, or which setting is missing. It does not name the mode; the reply of `generate_hunyuan3d_model` shows it.
 
 ### `generate_hunyuan3d_model`
 
@@ -318,7 +320,7 @@ No parameters. Returns a message saying whether the integration is enabled and i
 | `text_prompt` | str | None | Short description (English or Chinese) |
 | `input_image_url` | str | None | Local path or URL of a reference image |
 
-Give a prompt or an image; the add-on rejects both at once in `OFFICIAL_API` mode (prompts are limited to 200 characters there). In `OFFICIAL_API` mode it returns `{"job_id": "job_..."}` to poll. In `LOCAL_API` mode the model is generated and imported within the call.
+`OFFICIAL_API` mode needs exactly one of the two and rejects both together (prompts are limited to 200 characters there). `LOCAL_API` mode sends whatever is given, both included, and the configured server decides how to use them. In `OFFICIAL_API` mode it returns `{"job_id": "job_..."}` to poll. In `LOCAL_API` mode the model is generated within the call, which returns `{"status": "DONE", ...}`, and Blender imports it right after; there is nothing to poll.
 
 ### `poll_hunyuan_job_status`
 

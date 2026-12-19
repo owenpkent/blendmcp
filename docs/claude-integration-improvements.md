@@ -1,5 +1,9 @@
 # Making BlendMCP work better with Claude
 
+> **Historical design notes.** They describe the work as it was planned and first shipped, and
+> are not kept up to date. For how blendmcp works now, read [architecture.md](architecture.md)
+> and [tools.md](tools.md).
+
 This note captures a set of improvements to how Claude drives Blender through the
 MCP server, what shipped on the `improve-claude-integration` branch, and what is
 worth doing next.
