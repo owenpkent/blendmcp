@@ -4,6 +4,11 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- `set_texture` no longer takes one asset for another whose name starts the same. With only `brick_floor_02` downloaded, asking for `brick_floor` replaced the object's materials with the wrong texture and reported success. It now says the texture is not downloaded.
+- `set_texture` uses the AO map of a texture that also ships a `rough_ao` map. It multiplied the base color by `rough_ao`, which packs two maps in one image, and tinted it.
+
 ## [1.5.0] - 2026-12-18
 
 [GitHub release](https://github.com/owenpkent/blendmcp/releases/tag/v1.5.0) ·

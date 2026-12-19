@@ -116,6 +116,49 @@ def test_a_sky_is_not_taken_for_a_texture_map(monkeypatch, blender, sky, texture
     assert image.colorspace_settings.name == color_space != "Non-Color"
 
 
+@pytest.mark.parametrize("texture, image", [
+    ("brick_floor", "brick_floor_02_Diffuse.jpg"),
+    ("brick_floor", "brick_floor_02_nor_gl.jpg"),
+    ("brick_floor", "brick_floor_02_rough_ao.jpg"),
+    ("concrete", "concrete_cat_statue_diff"),  # a model's, as the glTF importer names it
+    ("concrete", "concretes_Diffuse.jpg"),
+    ("concrete", "concrete_.jpg"),
+])
+def test_another_assets_image_is_not_used(blender, texture, image):
+    other = FakeImage(image)
+    blender.images.append(other)
+    slots = ["first", "second"]
+    blender.objects.get.return_value = SimpleNamespace(data=SimpleNamespace(materials=slots))
+
+    result = addon.BlendMCPServer().set_texture("Cube", texture)
+
+    assert "No texture images found" in result.get("error", ""), result
+    assert slots == ["first", "second"]
+    assert blender.materials.mock_calls == []
+    assert other.packed_file is None and other.colorspace_settings.name == "sRGB"
+
+
+@pytest.mark.parametrize("image, key", [
+    ("brick_floor_02_Diffuse.jpg", "diffuse"),
+    ("brick_floor_02_AO.jpg.001", "ao"),  # a second download
+    ("brick_floor_02_nor_gl.exr", "gl"),
+    ("brick_floor_02_nor_dx.png", "dx"),
+    ("brick_floor_02_Normal.jpg", "normal"),
+    ("brick_floor_02_nor.jpg", "nor"),
+    ("brick_floor_02_rough_ao.jpg", "rough_ao"),
+    ("brick_floor_02_spec_ior.jpg", "spec_ior"),
+    ("brick_floor_02_anisotropy_strength.jpg", "anisotropy_strength"),
+])
+def test_every_map_of_a_texture_is_recognised(image, key):
+    assert addon._texture_image_key(image, "brick_floor_02") == key
+
+
+def test_a_packed_rough_ao_map_is_not_an_ao_map():
+    """About one Poly Haven texture in ten ships it next to 'AO' and 'Rough'."""
+    keys = [addon._texture_map_key(m) for m in ("AO", "Rough", "rough_ao", "nor_gl", "nor_dx")]
+    assert keys == ["ao", "rough", "rough_ao", "gl", "dx"]
+
+
 @pytest.mark.parametrize("file_format", ["gltf", "fbx", "blend"])
 def test_a_models_textures_are_packed_before_its_folder_is_deleted(
     monkeypatch, tmp_path, blender, file_format
