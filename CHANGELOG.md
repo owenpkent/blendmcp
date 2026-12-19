@@ -4,6 +4,10 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- The lowest supported `mcp` version is 1.21.1 (it was 1.3.0). Older ones do not start with `pydantic` 2.14: they fail with `cannot import name 'eval_type_backport'`. A fresh install gets `mcp` 2.x and is not affected.
+
 ### Fixed
 
 - `set_texture` no longer takes one asset for another whose name starts the same. With only `brick_floor_02` downloaded, asking for `brick_floor` replaced the object's materials with the wrong texture and reported success. It now says the texture is not downloaded.

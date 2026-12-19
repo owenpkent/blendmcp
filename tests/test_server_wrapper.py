@@ -58,10 +58,6 @@ def slow(monkeypatch):
 
 # ------------------------------------------------------------- annotations ----
 
-needs_annotations = pytest.mark.skipif(
-    not server._READ, reason="installed mcp SDK predates tool annotations"
-)
-
 EXPECTED = {
     # The three status checks that make no request of their own stay local reads.
     "_READ": [
@@ -99,7 +95,6 @@ def test_all_tools_and_the_prompt_are_registered():
     assert [p.name for p in asyncio.run(server.mcp.list_prompts())] == ["asset_creation_strategy"]
 
 
-@needs_annotations
 @pytest.mark.parametrize("preset", sorted(EXPECTED))
 def test_every_tool_has_its_presets_hints(preset):
     wanted = getattr(server, preset)["annotations"].model_dump(by_alias=True, exclude_none=True)
@@ -109,28 +104,11 @@ def test_every_tool_has_its_presets_hints(preset):
         assert tools[name].annotations.model_dump(by_alias=True, exclude_none=True) == wanted, name
 
 
-@needs_annotations
 def test_code_and_delete_tools_are_flagged():
     hints = _hints(_tools()["execute_blender_code"])
     assert hints["destructiveHint"] is True and hints["openWorldHint"] is True
     assert _hints(_tools()["delete_object"])["destructiveHint"] is True
     assert _hints(_tools()["search_sketchfab_models"])["openWorldHint"] is True
-
-
-def test_hints_degrade_when_the_sdk_has_no_annotations(monkeypatch):
-    class Old:
-        def tool(self, name=None, description=None):
-            """An mcp SDK that predates tool annotations."""
-
-    monkeypatch.setattr(server, "MCPServer", Old)
-    assert server._hints(readOnlyHint=True) == {}
-
-
-def test_hints_degrade_when_the_types_are_missing(monkeypatch):
-    import sys
-
-    monkeypatch.setitem(sys.modules, "mcp.types", None)  # makes the import raise ImportError
-    assert server._hints(readOnlyHint=True) == {}
 
 
 # ---------------------------------------------- one at a time, with reasons ----
@@ -219,7 +197,6 @@ def test_a_failed_call_gives_up_its_turn(monkeypatch):
     assert not isinstance(second, Exception)
 
 
-@needs_annotations
 def test_the_status_tools_are_classified_by_the_requests_they_make():
     # Only get_blender_status (through the add-on's Sketchfab check) and
     # get_sketchfab_status reach out; the other three answer from the add-on's settings.
@@ -232,7 +209,6 @@ def test_the_status_tools_are_classified_by_the_requests_they_make():
         assert hints["readOnlyHint"] is True and hints["openWorldHint"] is False, name
 
 
-@needs_annotations
 def test_tools_that_delete_or_overwrite_are_destructive_and_additive_ones_are_not():
     tools = _tools()
     for name in ("set_texture", "download_polyhaven_asset", "set_material", "modify_object"):

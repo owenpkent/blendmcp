@@ -25,6 +25,7 @@ except ImportError:  # mcp 1.x, where the same class was called FastMCP
     from mcp.server.fastmcp import Context, Image
     from mcp.server.fastmcp import FastMCP as MCPServer
     from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 # Configure logging
 logging.basicConfig(level=logging.INFO,
@@ -275,13 +276,7 @@ def _server_version() -> str:
 
 
 def _hints(**kwargs) -> dict:
-    """Tool annotations for clients that show or act on them (older SDKs have none)."""
-    try:
-        from mcp.types import ToolAnnotations
-    except ImportError:
-        return {}
-    if "annotations" not in inspect.signature(MCPServer.tool).parameters:
-        return {}
+    """Tool annotations for clients that show or act on them."""
     return {"annotations": ToolAnnotations(**kwargs)}
 
 
