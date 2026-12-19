@@ -4,6 +4,14 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-18
+
+[GitHub release](https://github.com/owenpkent/blendmcp/releases/tag/v1.5.1) ·
+[PyPI](https://pypi.org/project/blendmcp/1.5.1/)
+
+Two `set_texture` fixes, and a higher minimum `mcp` version. Update the add-on along with the
+server: the fixes are in the add-on.
+
 ### Changed
 
 - The lowest supported `mcp` version is 1.21.1 (it was 1.3.0). Older ones do not start with `pydantic` 2.14: they fail with `cannot import name 'eval_type_backport'`. A fresh install gets `mcp` 2.x and is not affected.
@@ -187,7 +195,8 @@ generation with Hunyuan3D and Hyper3D Rodin, Sketchfab search and download, Poly
 Haven assets (models, textures, HDRIs), and running the MCP server on a remote
 host.
 
-[Unreleased]: https://github.com/owenpkent/blendmcp/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/owenpkent/blendmcp/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/owenpkent/blendmcp/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/owenpkent/blendmcp/compare/v1.4.4...v1.5.0
 [1.4.4]: https://github.com/owenpkent/blendmcp/compare/v1.4.3...v1.4.4
 [1.4.3]: https://github.com/owenpkent/blendmcp/compare/v1.4.2...v1.4.3
