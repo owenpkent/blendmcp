@@ -385,8 +385,8 @@ def assert_graph(nodes, factor_name, maps):
 
 
 @pytest.mark.parametrize(('version', 'allowed'), [
-    ('1.2.9', False),
-    ('1.3.0', True),
+    ('1.21.0', False),  # does not start with pydantic 2.14
+    ('1.21.1', True),
     ('1.27.2', True),
     ('2.0.0', True),
     ('2.3.0', True),
