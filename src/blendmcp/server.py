@@ -482,7 +482,7 @@ def get_blender_status(ctx: Context) -> str:
         status["error"] = str(e)
         status["hint"] = (
             "Could not reach Blender. Make sure Blender is running, the BlendMCP "
-            "addon is enabled, and you clicked 'Connect to Claude' in the BlendMCP "
+            "addon is enabled, and you clicked 'Connect to MCP server' in the BlendMCP "
             "sidebar (press N in the 3D viewport to show it)."
         )
     return json.dumps(status, indent=2)
@@ -709,7 +709,7 @@ def modify_object(
 
     Parameters:
     - name: Name of the object to modify
-    - location: [x, y, z] world location
+    - location: [x, y, z] world location (relative to the parent, if the object has one)
     - rotation: [x, y, z] Euler rotation in radians
     - scale: [x, y, z] scale factors
     - visible: Show (True) or hide (False) the object
@@ -953,7 +953,7 @@ def download_polyhaven_asset(
     - asset_id: The ID of the asset to download
     - asset_type: The type of asset (hdris, textures, models)
     - resolution: The resolution to download (e.g., 1k, 2k, 4k)
-    - file_format: Optional file format (e.g., hdr, exr for HDRIs; jpg, png for textures; gltf, fbx for models)
+    - file_format: Optional file format (e.g., hdr, exr for HDRIs; jpg, png for textures; gltf, fbx, blend for models)
 
     Returns a message indicating success or failure.
     """
@@ -1314,13 +1314,14 @@ def generate_hyper3d_model_via_text(
     bbox_condition: list[float]=None
 ) -> str:
     """
-    Generate 3D asset using Hyper3D by giving description of the desired asset, and import the asset into Blender.
+    Start a Hyper3D job that generates a 3D asset from a description of it.
+    This does not import the asset: poll with poll_rodin_job_status, then call import_generated_asset.
     The 3D asset has built-in materials.
     The generated model has a normalized size, so re-scaling after generation can be useful.
 
     Parameters:
     - text_prompt: A short description of the desired model in **English**.
-    - bbox_condition: Optional. If given, it has to be a list of floats of length 3. Controls the ratio between [Length, Width, Height] of the model.
+    - bbox_condition: Optional. If given, it has to be a list of floats of length 3, all above zero. Controls the ratio between [Length, Width, Height] of the model. It is scaled so the largest value is 100 and cut to whole numbers.
 
     Returns a message indicating success or failure.
     """
@@ -1351,14 +1352,15 @@ def generate_hyper3d_model_via_images(
     bbox_condition: list[float]=None
 ) -> str:
     """
-    Generate 3D asset using Hyper3D by giving images of the wanted asset, and import the generated asset into Blender.
+    Start a Hyper3D job that generates a 3D asset from images of it.
+    This does not import the asset: poll with poll_rodin_job_status, then call import_generated_asset.
     The 3D asset has built-in materials.
     The generated model has a normalized size, so re-scaling after generation can be useful.
 
     Parameters:
     - input_image_paths: The **absolute** paths of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in MAIN_SITE mode.
     - input_image_urls: The URLs of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in FAL_AI mode.
-    - bbox_condition: Optional. If given, it has to be a list of ints of length 3. Controls the ratio between [Length, Width, Height] of the model.
+    - bbox_condition: Optional. If given, it has to be a list of floats of length 3, all above zero. Controls the ratio between [Length, Width, Height] of the model. It is scaled so the largest value is 100 and cut to whole numbers.
 
     Only one of {input_image_paths, input_image_urls} should be given at a time, depending on the Hyper3D Rodin's current mode.
     Returns a message indicating success or failure.
@@ -1412,9 +1414,9 @@ def poll_rodin_job_status(
         Parameters:
         - subscription_key: The subscription_key given in the generate model step.
 
-        Returns a list of status. The task is done if all status are "Done".
+        Returns {"status_list": [...]}. The task is done if all status are "Done".
         If "Failed" showed up, the generating process failed.
-        This is a polling API, so only proceed if the status are finally determined ("Done" or "Canceled").
+        This is a polling API, so only proceed if the status are finally determined ("Done", "Failed" or "Canceled").
 
     For Hyper3D Rodin mode FAL_AI:
         Parameters:
@@ -1499,8 +1501,9 @@ def generate_hunyuan3d_model(
     input_image_url: str = None
 ) -> str:
     """
-    Generate 3D asset using Hunyuan3D by providing either text description, image reference,
-    or both for the desired asset, and import the asset into Blender.
+    Generate a 3D asset using Hunyuan3D from a text description, an image reference, or both.
+    OFFICIAL_API mode needs exactly one of the two and rejects both together. LOCAL_API mode
+    sends both, and the configured server decides how to use them.
     The 3D asset has built-in materials.
 
     Parameters:
@@ -1508,8 +1511,10 @@ def generate_hunyuan3d_model(
     - input_image_url: (Optional) The local or remote url of the input image. Accepts None if only using text prompt.
 
     Returns:
-    - When successful, returns a JSON with job_id (format: "job_xxx") indicating the task is in progress
-    - When the job completes, the status will change to "DONE" indicating the model has been imported
+    - In OFFICIAL_API mode, a JSON with job_id (format: "job_xxx"). The asset is not imported yet:
+      poll with poll_hunyuan_job_status, then call import_generated_asset_hunyuan
+    - In LOCAL_API mode, a JSON with status "DONE". Blender imports the model right after, with no
+      further call
     - Returns error message if the operation fails
     """
     try:
@@ -1569,7 +1574,7 @@ def import_generated_asset_hunyuan(
 
     Parameters:
     - name: The name of the object in scene
-    - zip_file_url: The zip_file_url given in the generate model step.
+    - zip_file_url: The ZIP URL in ResultFile3Ds, from poll_hunyuan_job_status.
 
     Return if the asset has been imported successfully.
     """

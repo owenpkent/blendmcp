@@ -27,7 +27,7 @@ Not covered, on purpose: `execute_code` runs arbitrary Python by design, and the
 
 1. **Seed replay, on every pull request.** `fuzz/seeds.py` holds the seeds, written out in code so the corpus is reproducible and holds no file of unknown origin. `tests/test_fuzz.py` replays every seed through its target. A target that stops loading, or a regression on a known input, fails the pull request that caused it.
 2. **Property tests, on every pull request and nightly.** The same file drives each target with random and mutated bytes, and drives the oracles with structured values (JSON trees, zip files with hostile member names, versions built from parts) using Hypothesis. Pull requests run a fixed set of examples, so a red build is the change's fault. The nightly run draws 30 times as many, at random, on Ubuntu and Windows.
-3. **Coverage-guided fuzzing, nightly.** The `Fuzz` workflow runs each target under Atheris for ten minutes. The corpus each run evolves is saved and restored, so every night starts from the last one's coverage. Atheris has no Windows build, which is why the property tests also run on Windows: the path checks are where the two systems differ most.
+3. **Coverage-guided fuzzing, nightly and on related pull requests.** The nightly `Fuzz` workflow runs each target under Atheris for ten minutes. A pull request that touches the harness or the code under test runs each for 45 seconds. The corpus each run evolves is saved and restored, so every night starts from the last one's coverage. Atheris has no Windows build, which is why the property tests also run on Windows: the path checks are where the two systems differ most.
 
 A finding opens an issue named for the target. The issue links the run and holds nothing else, which keeps the input out of notifications and search. It is not private: the repository is public, so anyone signed in to GitHub can read the run's log and download its artifact. Treat a nightly finding as public from the moment it is found, and fix it promptly.
 
@@ -70,13 +70,13 @@ A new command type in `addon.py` also goes into `COMMAND_TYPES` in `fuzz/targets
 
 ## Seed coverage
 
-`fuzz/coverage.json` sets a minimum line coverage per module for a replay of the seeds alone. It is a floor under the corpus, not a goal: it catches a target that was unhooked or seeds that were deleted. The nightly run measures it and opens an issue when a module falls below its minimum. The percentages are low because `addon.py` and `server.py` are mostly Blender-dependent code and tool wrappers that no target reaches (see "What is covered").
+`fuzz/coverage.json` sets a minimum line coverage per module for a replay of the seeds alone. It is a floor under the corpus, not a goal: it catches a target that was unhooked or seeds that were deleted. The nightly run measures it and opens an issue when a module falls below its minimum; a pull request that runs the fuzz workflow fails instead. The percentages are low because `addon.py` and `server.py` are mostly Blender-dependent code and tool wrappers that no target reaches (see "What is covered").
 
 | Module | Seed coverage, 2026-12-18 | Minimum |
 |---|---|---|
-| `install_addon.py` | 85% | 75% |
-| `addon.py` | 45% | 28% |
-| `server.py` | 29% | 22% |
+| `install_addon.py` | 86% | 75% |
+| `addon.py` | 47% | 28% |
+| `server.py` | 30% | 22% |
 
 ## What the first run found
 

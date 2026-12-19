@@ -32,8 +32,8 @@ as the `dist` artifact, and uploads them to PyPI using Trusted Publishing in the
    Blender versions; the unit tests use fakes for `bpy`.
 5. Merge the changes and wait for the `tests` workflow on that `main` commit to
    pass. It runs ruff and pytest on Ubuntu and Windows with Python 3.10 and 3.13,
-   and runs the suite against the lowest allowed `mcp` version in the
-   `oldest-mcp` job.
+   and runs the suite against the lowest allowed `mcp` version, with `pydantic`
+   2.14 or newer, in the `oldest-mcp` job.
 
 ## Publish the release
 
@@ -83,8 +83,9 @@ updating that configuration.
 
 The `tests` workflow does not exercise the artifact upload/download or PyPI
 publishing steps. Check those steps when action versions change. The
-[v1.4.4 publication](https://github.com/owenpkent/blendmcp/actions/runs/35048115387)
-successfully exercised the build, artifact transfer, and PyPI upload.
+[v1.5.1 publication](https://github.com/owenpkent/blendmcp/actions/runs/50423810062)
+successfully exercised the build, artifact transfer, and PyPI upload with
+upload-artifact v7.0.2 and download-artifact v8.0.2.
 
 If publication fails, inspect the failed job's logs and check whether any files
 already reached PyPI before retrying. Fix the underlying problem before running
