@@ -36,7 +36,7 @@ Restart Blender after installing. If you installed manually, use **Install from 
 After upgrading the server, run `blendmcp install-addon` and restart Blender. Newer tools need the matching add-on, and `get_blender_status` shows the mismatch:
 
 ```text
-The Blender addon is v1.4.2 but the server is v1.4.4. Update it with: uv tool upgrade blendmcp && blendmcp install-addon
+The Blender addon is v1.4.4 but the server is v1.5.0. Update it with: uv tool upgrade blendmcp && blendmcp install-addon
 ```
 
 If `addon_version` is `null`, the add-on is too old to report its version. An `Unknown command type: ...` error from a tool usually means the same thing.
@@ -45,7 +45,7 @@ If you use `uvx` without a persistent install, use `uvx blendmcp@latest install-
 
 ## `No module named 'mcp.server.fastmcp'`
 
-Releases before 1.4.4 only understood the `mcp` 1.x API, and `mcp` 2.x renamed `FastMCP`. Upgrade blendmcp to the latest release, which runs on both `mcp` 1.x and 2.x, and restart your MCP client. An older cached installation may have resolved an incompatible `mcp`; `uvx blendmcp@latest` refreshes it.
+Releases before 1.5.0 only understand the `mcp` 1.x API, and `mcp` 2.x renamed `FastMCP`. Version 1.4.4 asks for 1.x; earlier ones could be installed with 2.x and then fail to start. Upgrade blendmcp to the latest release, which runs on both `mcp` 1.x and 2.x, and restart your MCP client. An older cached installation may have resolved an incompatible `mcp`; `uvx blendmcp@latest` refreshes it.
 
 ## Tool-specific errors
 
