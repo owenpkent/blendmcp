@@ -20,7 +20,7 @@ To try a change in a real Blender, install the add-on from your checkout and sta
 uv run blendmcp install-addon          # copies src/blendmcp/addon.py into Blender
 ```
 
-Restart Blender, enable **BlendMCP** under **Edit > Preferences > Add-ons**, open the **BlendMCP** tab in the 3D View sidebar (press `N`) and click **Connect to Claude**. Then point your MCP client at the checkout, for example `uv run --directory /path/to/blendmcp blendmcp` as the command, and ask Claude to run `get_blender_status`. If you changed the add-on, re-run `install-addon` and restart Blender each time.
+Restart Blender, enable **BlendMCP** under **Edit > Preferences > Add-ons**, open the **BlendMCP** tab in the 3D View sidebar (press `N`) and click **Connect to MCP server**. Then point your MCP client at the checkout, for example `uv run --directory /path/to/blendmcp blendmcp` as the command, and ask Claude to run `get_blender_status`. If you changed the add-on, re-run `install-addon` and restart Blender each time.
 
 Read [docs/architecture.md](docs/architecture.md) before touching code. It is short and explains the server, the socket protocol, and how the add-on runs commands on Blender's main thread.
 
@@ -64,14 +64,14 @@ The suite includes the fuzz harness: `tests/test_fuzz.py` replays the seeds in `
 
 The unit tests use a fake `bpy`, so they cannot catch Blender API problems or a wrong rendered result. If your change touches `src/blendmcp/addon.py` or anything that runs inside Blender, test it in a real Blender before asking for review, and say which version(s) and what you ran in the PR's smoke-test section. Prefer one old and one new version (for example 4.5 LTS and 5.x). At minimum:
 
-1. `uv run blendmcp install-addon`, restart Blender, enable the add-on, click **Connect to Claude**.
+1. `uv run blendmcp install-addon`, restart Blender, enable the add-on, click **Connect to MCP server**.
 2. Ask Claude to run `get_blender_status`: the server and add-on versions should match.
 3. Exercise the code you changed, and for editing or material changes also a viewport screenshot.
 
 ## Pull requests
 
 - Keep PRs focused; one tool or one fix per PR reviews fastest.
-- Every change lands through a pull request, and CI must be green. CI (`.github/workflows/tests.yml`) runs ruff and pytest on Ubuntu and Windows with Python 3.10 and 3.13, plus one job that runs the suite against the oldest `mcp` the package allows.
+- Every change lands through a pull request, and CI must be green. CI (`.github/workflows/tests.yml`) runs ruff and pytest on Ubuntu and Windows with Python 3.10 and 3.13, plus one job that runs the suite against the oldest `mcp` the package allows, with the newest `pydantic`. A change to the code or the fuzz harness also runs the fuzz targets briefly (see [docs/fuzzing.md](docs/fuzzing.md)).
 - If you touch a workflow, pin each action to a full commit SHA with the version in a comment.
 - Add an entry under `[Unreleased]` in `CHANGELOG.md`.
 - Fill in the PR template, including the smoke-test note.

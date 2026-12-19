@@ -7,12 +7,13 @@ Start with `get_blender_status`. Ask Claude to run it. It reports whether the se
 Checklist, in order of likelihood:
 
 1. **Is Blender running with the add-on enabled?** In **Edit > Preferences > Add-ons**, search for **BlendMCP** and tick it. If it is missing, run `blendmcp install-addon` and restart Blender (see [Add-on not found](#add-on-not-found)).
-2. **Did you start the connection?** In the 3D View sidebar (press `N`), open the **BlendMCP** tab and click the connect button (the operator is named "Connect to Claude"). The panel then shows "Running on port ...".
+2. **Did you start the connection?** In the 3D View sidebar (press `N`), open the **BlendMCP** tab and click **Connect to MCP server**. The panel then shows "Running on port ...".
 3. **Do the ports match?** The sidebar **Port** field (default 9876) must equal `BLENDER_PORT` for the server (default 9876). If you changed one, change the other. `BLENDER_HOST` defaults to `localhost`.
 4. **Is the port free?** If another program already uses the port, the add-on cannot bind it. It prints `Failed to start server: ...` to Blender's console, but the panel may still show the server as running. Open the console (Windows: **Window > Toggle System Console**; macOS and Linux: start Blender from a terminal), pick another port in the sidebar, and set `BLENDER_PORT` to match.
-5. **Is another client already connected?** The add-on accepts one waiting connection. Run one MCP server at a time: either Claude Desktop or Cursor, not both.
-6. **Are you running the server yourself?** Do not run `uvx blendmcp` in a terminal. Your MCP client launches it. Restart the client after changing its config.
-7. **Is `uv` on the PATH?** If your client reports that it cannot launch `uvx`, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and, on Windows, add `%USERPROFILE%\.local\bin` to your user PATH, then restart the client.
+5. **Are you running the server yourself?** Do not run `uvx blendmcp` in a terminal. Your MCP client launches it. Restart the client after changing its config.
+6. **Is `uv` on the PATH?** If your client reports that it cannot launch `uvx`, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and, on Windows, add `%USERPROFILE%\.local\bin` to your user PATH, then restart the client.
+
+Several clients can be connected at once, so a second one is not the cause. Use one at a time anyway: they all edit the same scene.
 
 The server connects when it first needs Blender, not at startup. If Blender is restarted while the client is open, the next call reconnects and retries once, so you rarely need to restart the client. Sometimes the first command after a start fails and the next works.
 

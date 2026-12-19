@@ -16,7 +16,7 @@ This is a telemetry-free fork of [blender-mcp](https://github.com/ahujasid/blend
 ## Quick start
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
-2. Add the server to your MCP client (Claude Desktop, Cursor, or VS Code). Minimal config:
+2. Add the server to your MCP client (Claude Desktop, Claude Code, Cursor, or VS Code). Minimal config:
    ```json
    { "mcpServers": { "blendmcp": { "command": "uvx", "args": ["blendmcp"] } } }
    ```
@@ -25,7 +25,7 @@ This is a telemetry-free fork of [blender-mcp](https://github.com/ahujasid/blend
    uv tool install blendmcp
    blendmcp install-addon
    ```
-   Restart Blender, open **Edit > Preferences > Add-ons**, search for **BlendMCP**, and enable it. In the 3D View sidebar (press `N`), open the **BlendMCP** tab and click **Connect to Claude**.
+   Restart Blender, open **Edit > Preferences > Add-ons**, search for **BlendMCP**, and enable it. In the 3D View sidebar (press `N`), open the **BlendMCP** tab and click **Connect to MCP server**.
 
 Full details and other clients are in [Installation](#installation) below.
 
@@ -124,7 +124,7 @@ The system consists of two main components:
 
 ### Prerequisites
 
-- Blender 3.1 or newer (live verification on 4.5.9 LTS and 5.2.2; the 3.1–3.2 shader-node fallback is covered by unit tests)
+- Blender 3.1 or newer (live verification on 5.1.2 for release 1.5.1, and on 4.5.9 LTS and 5.2.2 for 1.4.4; the 3.1–3.2 shader-node fallback is covered by unit tests)
 - Python 3.10 or newer
 - uv package manager: 
 
@@ -179,6 +179,14 @@ Go to Claude > Settings > Developer > Edit Config > claude_desktop_config.json t
 }
 ```
 
+### Claude Code integration
+
+```bash
+claude mcp add blendmcp -- uvx blendmcp
+```
+
+This adds the server for the current project. Add `--scope user` before the name to use it in every project.
+
 ### Cursor integration
 
 [![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=blendmcp&config=eyJjb21tYW5kIjoidXZ4IGJsZW5kbWNwIn0%3D)
@@ -221,7 +229,7 @@ For Windows users, go to Settings > MCP > Add Server, add a new server with the 
 
 [Cursor setup video](https://www.youtube.com/watch?v=wgWsJshecac)
 
-**⚠️ Only run one instance of the MCP server (either on Cursor or Claude Desktop), not both**
+**⚠️ Use one MCP client at a time.** Several can connect, but they all edit the same Blender scene and can undo each other's work.
 
 ### Visual Studio Code Integration
 
@@ -258,19 +266,16 @@ server, which matters because newer tools require the matching addon.
 ## Usage
 
 ### Starting the Connection
-![BlendMCP in the sidebar](assets/addon-instructions.png)
 
 1. In Blender, go to the 3D View sidebar (press N if not visible)
 2. Find the "BlendMCP" tab
-3. Turn on the Poly Haven checkbox if you want assets from their API (optional)
-4. Click "Connect to Claude"
+3. Turn on the asset services you want: Poly Haven, Hyper3D Rodin, Sketchfab or Hunyuan3D (optional; all are off by default, and all but Poly Haven need an API key or your own server)
+4. Click "Connect to MCP server"
 5. Open your configured MCP client; it launches the server automatically
 
 ### Using with Claude
 
-Once the config file has been set on Claude, and the addon is running on Blender, you will see a hammer icon with tools for the Blender MCP.
-
-![BlendMCP in the sidebar](assets/hammer-icon.png)
+Once the server is configured in your client and the add-on is connected in Blender, the client lists the BlendMCP tools. Ask for a change in plain words, and it picks the tools.
 
 #### Capabilities
 
@@ -279,7 +284,8 @@ Once the config file has been set on Claude, and the addon is running on Blender
 - Apply or create materials for objects
 - Execute any Python code in Blender (optionally returning a viewport screenshot)
 - Download the right models, assets and HDRIs through [Poly Haven](https://polyhaven.com/)
-- AI generated 3D models through [Hyper3D Rodin](https://hyper3d.ai/)
+- Search and import models from [Sketchfab](https://sketchfab.com/)
+- AI generated 3D models through [Hyper3D Rodin](https://hyper3d.ai/) and Hunyuan3D
 
 
 ### Example Commands
@@ -304,9 +310,9 @@ Hyper3D's free trial key allows you to generate a limited number of models per d
 
 Start by asking Claude to run `get_blender_status`. It reports whether the server can reach Blender, which integrations are enabled, and whether the add-on is out of date (with a fix). The usual causes of a failed connection:
 
-- The add-on is not enabled in Blender, or you have not clicked **Connect to Claude** in the BlendMCP sidebar tab.
+- The add-on is not enabled in Blender, or you have not clicked **Connect to MCP server** in the BlendMCP sidebar tab.
 - The add-on is older than the server: run `blendmcp install-addon` and restart Blender.
-- Another MCP client is already connected, or the sidebar port does not match `BLENDER_PORT`.
+- The sidebar port does not match `BLENDER_PORT`.
 
 The full checklist, with fixes for Blender 5.x texture errors, `No module named 'mcp.server.fastmcp'`, timeouts, and each integration, is in [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -338,7 +344,7 @@ The system uses a simple JSON-based protocol over TCP sockets:
 ## Limitations & Security Considerations
 
 - The `execute_blender_code` tool allows running arbitrary Python code in Blender, which can be powerful but potentially dangerous. Use with caution in production environments. ALWAYS save your work before using it.
-- Poly Haven requires downloading models, textures, and HDRI images. If you do not want to use it, please turn it off in the checkbox in Blender. 
+- The asset services download files from the internet. Each one is off until you turn on its checkbox in Blender.
 - Complex operations might need to be broken down into smaller steps
 - To report a security vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -362,12 +368,11 @@ Tests live in `tests/` and run outside Blender. Because `addon.py` imports `bpy`
 stand-ins for `bpy`, `mathutils`, and `requests` so addon code can be imported
 and exercised without a Blender process.
 
-The tests cover the Sketchfab size-normalization geometry helpers in the addon;
-the server helpers and tools (color normalization, environment config, the
-editing tools, `get_blender_status`); the connection logic (reconnect-once-and-retry,
-code-execution tracebacks, batch edits); and the addon installer (Blender-directory
-resolution, install/uninstall, and a guard that the addon version matches the
-package). `tests/test_node_compat.py` also exercises `set_texture` and the
+The tests cover the server's tools, helpers and connection logic
+(reconnect-once-and-retry, code-execution tracebacks, batch edits); the server as a
+real program over stdio; the add-on's downloads, imports and path checks; the add-on
+installer; the version numbers; and a replay of the [fuzz](docs/fuzzing.md) seeds.
+`tests/test_node_compat.py` also exercises `set_texture` and the
 material built by a texture download with strict
 fake node/socket APIs for Blender 3.1–3.2, 4.x, 5.0, and 5.1+. It checks the resulting
 material links for 14 texture combinations per API, including ARM channel
@@ -376,7 +381,8 @@ The MCP dependency test parses version constraints so an accidental `<20` bound
 cannot pass as `<3`.
 
 CI runs ruff and the tests on Ubuntu and Windows with Python 3.10 and 3.13, and
-runs the suite once more against the oldest `mcp` version the package allows.
+runs the suite once more against the oldest `mcp` version the package allows, with the
+newest `pydantic`.
 These fakes cover graph construction; Blender API compatibility and rendered
 appearance still require checks in Blender.
 
