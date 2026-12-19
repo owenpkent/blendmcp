@@ -1320,7 +1320,7 @@ def generate_hyper3d_model_via_text(
 
     Parameters:
     - text_prompt: A short description of the desired model in **English**.
-    - bbox_condition: Optional. If given, it has to be a list of floats of length 3. Controls the ratio between [Length, Width, Height] of the model.
+    - bbox_condition: Optional. If given, it has to be a list of floats of length 3, all above zero. Controls the ratio between [Length, Width, Height] of the model. It is scaled so the largest value is 100 and cut to whole numbers.
 
     Returns a message indicating success or failure.
     """
@@ -1359,7 +1359,7 @@ def generate_hyper3d_model_via_images(
     Parameters:
     - input_image_paths: The **absolute** paths of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in MAIN_SITE mode.
     - input_image_urls: The URLs of input images. Even if only one image is provided, wrap it into a list. Required if Hyper3D Rodin in FAL_AI mode.
-    - bbox_condition: Optional. If given, it has to be a list of floats of length 3. Controls the ratio between [Length, Width, Height] of the model.
+    - bbox_condition: Optional. If given, it has to be a list of floats of length 3, all above zero. Controls the ratio between [Length, Width, Height] of the model. It is scaled so the largest value is 100 and cut to whole numbers.
 
     Only one of {input_image_paths, input_image_urls} should be given at a time, depending on the Hyper3D Rodin's current mode.
     Returns a message indicating success or failure.
@@ -1500,8 +1500,9 @@ def generate_hunyuan3d_model(
     input_image_url: str = None
 ) -> str:
     """
-    Generate a 3D asset using Hunyuan3D from a text description or an image reference.
-    Give only one of them: the OFFICIAL_API mode rejects both together.
+    Generate a 3D asset using Hunyuan3D from a text description, an image reference, or both.
+    OFFICIAL_API mode needs exactly one of the two and rejects both together. LOCAL_API mode
+    sends both, and the configured server decides how to use them.
     The 3D asset has built-in materials.
 
     Parameters:

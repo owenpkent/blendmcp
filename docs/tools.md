@@ -200,7 +200,7 @@ Download and import an asset.
 | `resolution` | str | `"1k"` | For example `1k`, `2k`, `4k`; must exist for the asset |
 | `file_format` | str | None | Defaults to `hdr` for HDRIs, `jpg` for textures, `gltf` for models. HDRIs also come as `exr`, models as `fbx` and `blend`. |
 
-An HDRI is packed into the `.blend` file as an image named `HDRI: <asset id>.<format>` and set as the world environment, replacing the world's nodes. If the file cannot be read as an image, the tool returns an error and leaves the world as it was. A texture creates a material (named in the reply) with its maps connected the way `set_texture` connects them. A model is imported into the current scene with its textures packed. Returns a success message, or an error if the resolution or format is not available.
+An HDRI is packed into the `.blend` file as an image named `HDRI: <asset id>.<format>` and set as the world environment, replacing the world's nodes. If the file cannot be read as an image, the tool returns an error and leaves the world as it was. A texture creates a material (named in the reply) with its maps connected the way `set_texture` connects them. A model is imported into the current scene, and the add-on tries to pack its textures into the `.blend` file. A texture that cannot be packed is skipped without failing the import, so a success message does not confirm that every texture was kept. Returns a success message, or an error if the resolution or format is not available.
 
 Downloads are https only, redirects included. A texture map or a model's extra file that breaks this rule is skipped; an HDRI or a main model file returns an error.
 
@@ -213,7 +213,7 @@ Apply a previously downloaded Poly Haven texture to an object.
 | `object_name` | str | required | |
 | `texture_id` | str | required | Must already be downloaded with `download_polyhaven_asset` (`asset_type="textures"`) |
 
-Builds a new material named `<texture id>_material_<object name>` from the texture's maps (including ARM maps) and replaces the object's materials with it. If the texture is not downloaded, it returns an error and changes nothing; `brick_floor` does not match `brick_floor_02`. Returns the material name, the maps used, the node count, and each texture node with its image and connections.
+Builds a new material named `<texture id>_material_<object name>` from the texture's maps (including ARM maps) and replaces the object's materials with it. Images are found by name alone: `<texture id>_<map>`, as `download_polyhaven_asset` names them. If no image in the file has such a name, it returns an error and changes nothing; `brick_floor` does not match `brick_floor_02_Diffuse.jpg`. Any other image named that way counts as a map, though. With an unrelated `concrete_reference.png` in the file, asking for `concrete` succeeds and replaces the object's materials with one that has no usable map. Returns the material name, the maps used, the node count, and each texture node with its image and connections.
 
 ---
 
@@ -270,7 +270,7 @@ No parameters. Returns a message saying whether the integration is enabled, the 
 | Param | Type | Default | Notes |
 |---|---|---|---|
 | `text_prompt` | str | required | Short description in English |
-| `bbox_condition` | [float, float, float] | None | Ratio of [length, width, height], all above zero. With a decimal in the list, it is scaled to a maximum of 100; whole numbers are sent as given. |
+| `bbox_condition` | [float, float, float] | None | Ratio of [length, width, height], all above zero. Scaled so the largest value is 100, then cut to whole numbers: `[1, 2, 4]` is sent as `[25, 50, 100]`. A very uneven ratio can cut a value to 0. |
 
 Returns JSON with `task_uuid` and `subscription_key` in `MAIN_SITE` mode. In `FAL_AI` mode the service's reply is returned as JSON, and carries the `request_id` used by the later steps. The generated model has a normalised size, so rescale after importing.
 
@@ -320,7 +320,7 @@ No parameters. Returns a message saying whether the integration is ready to use,
 | `text_prompt` | str | None | Short description (English or Chinese) |
 | `input_image_url` | str | None | Local path or URL of a reference image |
 
-Give a prompt or an image; the add-on rejects both at once in `OFFICIAL_API` mode (prompts are limited to 200 characters there). In `OFFICIAL_API` mode it returns `{"job_id": "job_..."}` to poll. In `LOCAL_API` mode the model is generated within the call, which returns `{"status": "DONE", ...}`, and Blender imports it right after; there is nothing to poll.
+`OFFICIAL_API` mode needs exactly one of the two and rejects both together (prompts are limited to 200 characters there). `LOCAL_API` mode sends whatever is given, both included, and the configured server decides how to use them. In `OFFICIAL_API` mode it returns `{"job_id": "job_..."}` to poll. In `LOCAL_API` mode the model is generated within the call, which returns `{"status": "DONE", ...}`, and Blender imports it right after; there is nothing to poll.
 
 ### `poll_hunyuan_job_status`
 

@@ -257,3 +257,31 @@ def test_crash_logging_never_writes_to_stdout(monkeypatch, capsys):
     with pytest.raises(Exception, match="socket"):
         _call("get_viewport_screenshot")
     assert capsys.readouterr().out == ""
+
+
+# ------------------------------------------------- arguments as clients send them ----
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("generate_hyper3d_model_via_text", {"text_prompt": "a vase"}),
+    ("generate_hyper3d_model_via_images", {"input_image_urls": ["https://example.com/a.png"]}),
+])
+@pytest.mark.parametrize("sent, forwarded", [
+    ([1, 2, 4], [25, 50, 100]),  # whole numbers arrive as floats, so they are scaled too
+    ([1.5, 3, 6], [25, 50, 100]),
+    ([1, 2, 200], [0, 1, 100]),
+])
+def test_a_bbox_sent_by_a_client_is_scaled_to_100(monkeypatch, tool, args, sent, forwarded):
+    """The parameter is typed list[float]: the SDK converts whole numbers before the tool runs."""
+    commands = []
+
+    class Conn:
+        def send_command(self, command_type, params=None):
+            commands.append((command_type, params))
+            return {}
+
+    monkeypatch.setattr(server, "get_blender_connection", lambda: Conn())
+    _call(tool, {**args, "bbox_condition": sent})
+    (name, params), = commands
+    assert name == "create_rodin_job"
+    assert params["bbox_condition"] == forwarded
