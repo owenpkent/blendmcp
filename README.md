@@ -31,7 +31,13 @@ Full details and other clients are in [Installation](#installation) below.
 
 ## Release notes
 
-The latest release is **[1.5.0](https://github.com/owenpkent/blendmcp/releases/tag/v1.5.0)**, available on [PyPI](https://pypi.org/project/blendmcp/1.5.0/).
+The latest release is **[1.5.1](https://github.com/owenpkent/blendmcp/releases/tag/v1.5.1)**, available on [PyPI](https://pypi.org/project/blendmcp/1.5.1/).
+
+- `set_texture` no longer takes one asset for another whose name starts the same, such as `brick_floor_02` for `brick_floor`.
+- `set_texture` uses the right ambient-occlusion map on textures that also ship a combined `rough_ao` map.
+- The lowest supported `mcp` version is 1.21.1. Older ones do not start with `pydantic` 2.14.
+
+New in 1.5.0:
 
 - The server runs on version 2 of the `mcp` SDK as well as version 1.
 - Poly Haven materials use every map a texture ships, including the normal, displacement and ambient-occlusion maps.
@@ -82,7 +88,7 @@ uvx blendmcp@latest install-addon
 
 The `@latest` suffix refreshes uv's cached tool version. If you have also installed BlendMCP with `uv tool install`, use the tool-upgrade commands above: plain `uvx blendmcp` prefers that installed version. See [uv's tool-version behavior](https://docs.astral.sh/uv/concepts/tools/#tool-versions).
 
-To pin the server to this release, set your MCP client's `uvx` arguments to `["blendmcp@1.5.0"]` and install the matching add-on with `uvx blendmcp@1.5.0 install-addon`.
+To pin the server to this release, set your MCP client's `uvx` arguments to `["blendmcp@1.5.1"]` and install the matching add-on with `uvx blendmcp@1.5.1 install-addon`.
 
 **Installed with pip:** run these in the Python environment used by your MCP client:
 
@@ -91,9 +97,9 @@ python -m pip install --upgrade blendmcp
 blendmcp install-addon
 ```
 
-The installer targets the newest detected Blender configuration by default. Add `--all` to update every detected version, `--blender-version 5.2` to target one, or `--list` to list the available versions. For a manual installation, use the [released add-on file](https://raw.githubusercontent.com/owenpkent/blendmcp/v1.5.0/src/blendmcp/addon.py).
+The installer targets the newest detected Blender configuration by default. Add `--all` to update every detected version, `--blender-version 5.2` to target one, or `--list` to list the available versions. For a manual installation, use the [released add-on file](https://raw.githubusercontent.com/owenpkent/blendmcp/v1.5.1/src/blendmcp/addon.py).
 
-Restart Blender and your MCP client, reconnect from the BlendMCP sidebar, then ask the client to run `get_blender_status`. For this release, `server_version` and `addon_version` should both report `1.5.0`.
+Restart Blender and your MCP client, reconnect from the BlendMCP sidebar, then ask the client to run `get_blender_status`. For this release, `server_version` and `addon_version` should both report `1.5.1`.
 
 
 ## Features
@@ -242,7 +248,7 @@ server, which matters because newer tools require the matching addon.
 
 **Manual install (alternative):**
 
-1. Save the [v1.5.0 add-on](https://raw.githubusercontent.com/owenpkent/blendmcp/v1.5.0/src/blendmcp/addon.py) as `addon.py` (use the release matching your server version)
+1. Save the [v1.5.1 add-on](https://raw.githubusercontent.com/owenpkent/blendmcp/v1.5.1/src/blendmcp/addon.py) as `addon.py` (use the release matching your server version)
 2. Open Blender
 3. Go to Edit > Preferences > Add-ons
 4. Choose "Install from Disk..." from the Add-ons menu ("Install..." in older Blender versions) and select `addon.py`; see the [Blender add-on installation guide](https://docs.blender.org/manual/en/latest/editors/preferences/addons.html)
