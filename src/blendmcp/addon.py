@@ -126,12 +126,33 @@ def _path_inside(base_dir, relative_path):
     return target
 
 
-def _texture_map_key(name):
-    """The map type a texture file or key names, in lower case: 'nor_gl' gives 'gl'.
+# The Poly Haven map names that contain an underscore
+_TWO_PART_MAPS = {
+    'nor_gl', 'nor_dx', 'rough_ao', 'spec_ior', 'anisotropy_rotation', 'anisotropy_strength',
+}
+
+
+def _texture_map_key(map_type):
+    """The key a Poly Haven map type is wired by, in lower case: 'nor_gl' gives 'gl'.
 
     Poly Haven capitalizes several names ('Diffuse', 'AO', 'Rough', 'Displacement').
+    'rough_ao' stays whole: it packs two maps in one image and is not an 'ao' map.
     """
-    return name.split('_')[-1].split('.')[0].lower()
+    return map_type.lower().removeprefix('nor_')
+
+
+def _texture_image_key(image_name, texture_id):
+    """The `_texture_map_key` of an image of this texture, or None for any other image.
+
+    Many asset ids start with another one. 'brick_floor_02_Diffuse.jpg' belongs to
+    'brick_floor_02', and for 'brick_floor' the rest ('02_Diffuse') is not a map name.
+    """
+    if not image_name.startswith(texture_id + "_"):
+        return None
+    map_type = image_name[len(texture_id) + 1:].split('.')[0].lower()
+    if '_' in map_type and map_type not in _TWO_PART_MAPS:
+        return None
+    return _texture_map_key(map_type)
 
 
 def _read_as_directx(nodes, links, normal_map_node, color):
@@ -1387,13 +1408,9 @@ class BlendMCPServer:
             # Find all images related to this texture and ensure they're properly loaded
             texture_images = {}
             for img in bpy.data.images:
-                if img.name.startswith(texture_id + "_"):
-                    # Extract the map type from the image name. Poly Haven
-                    # capitalizes several suffixes ('Diffuse', 'AO', 'Rough',
-                    # 'Displacement'), so normalize here: every lookup below
-                    # keys off this dict with lower-case names.
-                    map_type = _texture_map_key(img.name)
-
+                # Every lookup below keys off this dict with lower-case names
+                map_type = _texture_image_key(img.name, texture_id)
+                if map_type:
                     # Force a reload of the image
                     img.reload()
 
