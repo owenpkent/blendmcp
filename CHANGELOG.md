@@ -11,6 +11,7 @@ All notable changes to blendmcp are documented here. The format follows [Keep a 
 ### Fixed
 
 - The descriptions Claude reads for `generate_hyper3d_model_via_text`, `generate_hyper3d_model_via_images` and `generate_hunyuan3d_model` no longer say that the call also imports the model. Only Hunyuan3D in `LOCAL_API` mode does.
+- `get_polyhaven_categories` no longer answers that Poly Haven is disabled when it is the first call after connecting to Blender. A second call worked.
 - The hint `get_blender_status` gives when it cannot reach Blender names the button as the sidebar does, "Connect to MCP server".
 
 ## [1.5.1] - 2026-12-18

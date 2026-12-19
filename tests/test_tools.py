@@ -179,3 +179,52 @@ def test_get_blender_status_current_addon_no_hint(monkeypatch):
     assert out["connected"] is True
     assert out["addon_version"] == [1, 4, 0]
     assert out["hint"] is None
+
+
+# --- get_polyhaven_categories ---
+
+def test_polyhaven_categories_work_on_the_first_call_of_a_connection(monkeypatch):
+    """The toggle used to be remembered only from the ping of an existing connection."""
+    made = []
+
+    class FakeConnection(RecordingConn):
+        def __init__(self, host, port):
+            super().__init__(by_command={
+                "get_polyhaven_status": {"enabled": True},
+                "get_polyhaven_categories": {"categories": {"brick": 3}},
+            })
+            made.append(self)
+
+        def connect(self):
+            return True
+
+        def disconnect(self):
+            pass
+
+    monkeypatch.setattr(server, "BlenderConnection", FakeConnection)
+    monkeypatch.setattr(server, "_blender_connection", None)
+
+    for _ in range(2):
+        assert "brick: 3 assets" in server.get_polyhaven_categories(_Ctx(), "textures")
+    assert len(made) == 1
+
+
+def test_polyhaven_categories_say_so_when_the_toggle_is_off(monkeypatch):
+    conn = RecordingConn(by_command={"get_polyhaven_status": {"enabled": False}})
+    monkeypatch.setattr(server, "get_blender_connection", lambda: conn)
+
+    assert "disabled" in server.get_polyhaven_categories(_Ctx(), "textures")
+    assert [name for name, _ in conn.calls] == ["get_polyhaven_status"]
+
+
+def test_polyhaven_categories_follow_the_toggle_between_calls(monkeypatch):
+    replies = {
+        "get_polyhaven_status": {"enabled": False},
+        "get_polyhaven_categories": {"categories": {"brick": 3}},
+    }
+    conn = RecordingConn(by_command=replies)
+    monkeypatch.setattr(server, "get_blender_connection", lambda: conn)
+
+    assert "disabled" in server.get_polyhaven_categories(_Ctx(), "textures")
+    replies["get_polyhaven_status"] = {"enabled": True}
+    assert "brick: 3 assets" in server.get_polyhaven_categories(_Ctx(), "textures")

@@ -366,19 +366,16 @@ tool = _one_at_a_time(mcp)
 
 # Global connection for resources (since resources can't access context)
 _blender_connection = None
-_polyhaven_enabled = False  # Add this global variable
 
 def get_blender_connection():
     """Get or create a persistent Blender connection"""
-    global _blender_connection, _polyhaven_enabled  # Add _polyhaven_enabled to globals
+    global _blender_connection
 
     # If we have an existing connection, check if it's still valid
     if _blender_connection is not None:
         try:
-            # First check if PolyHaven is enabled by sending a ping command
-            result = _blender_connection.send_command("get_polyhaven_status")
-            # Store the PolyHaven status globally
-            _polyhaven_enabled = result.get("enabled", False)
+            # A cheap command that every add-on version answers, used as a ping
+            _blender_connection.send_command("get_polyhaven_status")
             return _blender_connection
         except Exception as e:
             # Connection is dead, close it and create a new one
@@ -867,7 +864,9 @@ def get_polyhaven_categories(ctx: Context, asset_type: str = "hdris") -> str:
     """
     try:
         blender = get_blender_connection()
-        if not _polyhaven_enabled:
+        # Ask each time: the toggle can change, and a value remembered from the ping
+        # above is missing on the first call of a connection.
+        if not blender.send_command("get_polyhaven_status").get("enabled", False):
             return "PolyHaven integration is disabled. Select it in the sidebar in BlendMCP, then run it again."
         result = blender.send_command("get_polyhaven_categories", {"asset_type": asset_type})
 
