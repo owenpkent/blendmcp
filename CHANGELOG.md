@@ -55,7 +55,8 @@ Update the add-on along with the server: most of the fixes are in the add-on.
 - A dedicated AO map takes precedence over the ARM red channel in `set_texture`, as dedicated roughness and metallic maps already did.
 - The material `download_polyhaven_asset` builds for a texture uses every map, wired as `set_texture` does. It left out the normal and displacement maps (Poly Haven names them `nor_gl`, `nor_dx` and `Displacement`) and ignored the AO and ARM maps.
 - A texture with only a DirectX normal map (`nor_dx`, for instance when `nor_gl` fails to download) is lit correctly. Its green channel was read upside down.
-- A Poly Haven HDRI is packed into the `.blend` file. The scene pointed at a file in the temporary folder, so a saved scene lost its sky once that folder was cleared. The image is also named after the asset (it was `tmpab12cd.hdr`), and the temporary file is deleted.
+- A Poly Haven HDRI is packed into the `.blend` file. The scene pointed at a file in the temporary folder, so a saved scene lost its sky once that folder was cleared. The image is also named after the asset (`HDRI: sky.hdr`, it was `tmpab12cd.hdr`), and the temporary file is deleted.
+- A Poly Haven HDRI that Blender cannot read (an error page, a cut-off download) returns an error and leaves the world as it was. It used to replace the sky with an empty image and report success.
 - A Poly Haven model downloaded as `fbx` or `blend` keeps its textures. They were deleted with the download folder right after the import.
 - Downloading a Poly Haven texture no longer leaves its image files in the temporary folder. On Windows every map stayed behind, and on any system a map that failed to download left an empty file.
 - `set_texture` wires each map once. It used to leave a duplicate Normal Map node and a duplicate Displacement node behind.

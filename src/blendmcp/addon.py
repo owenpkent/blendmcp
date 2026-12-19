@@ -1044,7 +1044,15 @@ class BlendMCPServer:
                         # Pack the image, as the texture maps are: the scene keeps its
                         # sky when it is saved, and the file is no longer needed.
                         image = bpy.data.images.load(tmp_path)
-                        image.name = f"{asset_id}.{file_format}"
+                        # Blender loads and packs a file it cannot decode (an error
+                        # page, a cut-off download); only the size shows it.
+                        if not all(image.size):
+                            bpy.data.images.remove(image)
+                            return {"error": f"The HDRI file downloaded for {asset_id} is not a readable image. The world was not changed."}
+                        # set_texture finds a texture's maps by the prefix "<asset id>_".
+                        # Without its own prefix, the sky "concrete_tunnel" would pass for
+                        # a map of the texture "concrete".
+                        image.name = f"HDRI: {asset_id}.{file_format}"
                         image.pack()
 
                         # Create a new world if none exists

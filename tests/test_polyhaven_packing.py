@@ -15,6 +15,8 @@ from blendmcp import addon
 
 class FakeImage:
     source = "FILE"
+    size = (1024, 512)
+    file_format = "HDR"
 
     def __init__(self, path):
         self.path = Path(path)
@@ -26,6 +28,9 @@ class FakeImage:
         if not self.path.exists():
             raise RuntimeError(f"cannot read {self.path}")
         self.packed_file = self.path.read_bytes()
+
+    def reload(self):
+        pass
 
 
 class FakeImages(list):
@@ -63,7 +68,7 @@ def test_an_hdri_is_packed_and_its_file_deleted(monkeypatch, tmp_path, blender, 
     assert result.get("success") is True, result
     image, = blender.images
     assert image.packed_file == b"data of " + url.encode()
-    assert image.name == result["image_name"] == f"sky.{file_format}"
+    assert image.name == result["image_name"] == f"HDRI: sky.{file_format}"
     assert list(tmp_path.iterdir()) == []
 
 
@@ -74,6 +79,41 @@ def test_an_hdri_blender_cannot_read_leaves_the_world_alone(monkeypatch, tmp_pat
     assert "cannot read image" in result["error"]
     assert blender.worlds.mock_calls == []
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("size", [(0, 0), (1024, 0), (0, 512)])
+def test_an_hdri_that_does_not_decode_is_discarded(monkeypatch, tmp_path, blender, size):
+    """Blender loads and packs such a file without an error; its size is 0 x 0."""
+    pack = MagicMock()
+    monkeypatch.setattr(FakeImage, "size", size)
+    monkeypatch.setattr(FakeImage, "pack", pack)
+    listing = {"hdri": {"1k": {"hdr": {"url": "https://dl.example/sky.hdr"}}}}
+    result = _download(monkeypatch, listing, "sky", "hdris", "1k", "hdr")
+    assert "not a readable image" in result["error"]
+    assert "success" not in result
+    assert blender.images == []
+    pack.assert_not_called()
+    assert blender.worlds.mock_calls == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "sky, texture", [("concrete_tunnel", "concrete"), ("dirt_bike_track_01", "dirt")]
+)
+def test_a_sky_is_not_taken_for_a_texture_map(monkeypatch, blender, sky, texture):
+    listing = {"hdri": {"1k": {"hdr": {"url": "https://dl.example/sky.hdr"}}}}
+    assert _download(monkeypatch, listing, sky, "hdris", "1k", "hdr").get("success") is True
+    image, = blender.images
+    color_space = image.colorspace_settings.name
+    slots = ["first", "second"]
+    blender.objects.get.return_value = SimpleNamespace(data=SimpleNamespace(materials=slots))
+
+    result = addon.BlendMCPServer().set_texture("Cube", texture)
+
+    assert "No texture images found" in result.get("error", ""), result
+    assert slots == ["first", "second"]
+    assert blender.materials.mock_calls == []
+    assert image.colorspace_settings.name == color_space != "Non-Color"
 
 
 @pytest.mark.parametrize("file_format", ["gltf", "fbx", "blend"])
