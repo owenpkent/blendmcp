@@ -1041,6 +1041,20 @@ class BlendMCPServer:
                         tmp_path = tmp_file.name
 
                     try:
+                        # Pack the image, as the texture maps are: the scene keeps its
+                        # sky when it is saved, and the file is no longer needed.
+                        image = bpy.data.images.load(tmp_path)
+                        # Blender loads and packs a file it cannot decode (an error
+                        # page, a cut-off download); only the size shows it.
+                        if not all(image.size):
+                            bpy.data.images.remove(image)
+                            return {"error": f"The HDRI file downloaded for {asset_id} is not a readable image. The world was not changed."}
+                        # set_texture finds a texture's maps by the prefix "<asset id>_".
+                        # Without its own prefix, the sky "concrete_tunnel" would pass for
+                        # a map of the texture "concrete".
+                        image.name = f"HDRI: {asset_id}.{file_format}"
+                        image.pack()
+
                         # Create a new world if none exists
                         if not bpy.data.worlds:
                             bpy.data.worlds.new("World")
@@ -1060,10 +1074,9 @@ class BlendMCPServer:
                         mapping = node_tree.nodes.new(type='ShaderNodeMapping')
                         mapping.location = (-600, 0)
 
-                        # Load the image from the temporary file
                         env_tex = node_tree.nodes.new(type='ShaderNodeTexEnvironment')
                         env_tex.location = (-400, 0)
-                        env_tex.image = bpy.data.images.load(tmp_path)
+                        env_tex.image = image
 
                         # Use a color space that exists in all Blender versions
                         if file_format.lower() == 'exr':
@@ -1097,12 +1110,6 @@ class BlendMCPServer:
                         # Set as active world
                         bpy.context.scene.world = world
 
-                        # Clean up temporary file
-                        try:
-                            tempfile._cleanup()  # This will clean up all temporary files
-                        except:  # noqa: E722 (best-effort cleanup; must swallow everything)
-                            pass
-
                         return {
                             "success": True,
                             "message": f"HDRI {asset_id} imported successfully",
@@ -1110,6 +1117,9 @@ class BlendMCPServer:
                         }
                     except Exception as e:
                         return {"error": f"Failed to set up HDRI in Blender: {str(e)}"}
+                    finally:
+                        with suppress(OSError):
+                            os.unlink(tmp_path)
                 else:
                     return {"error": "Requested resolution or format not available for this HDRI"}
 
@@ -1311,6 +1321,7 @@ class BlendMCPServer:
                                     print(f"Failed to download included file: {include_path}")
 
                         # Import the model into Blender
+                        images_before = set(bpy.data.images)
                         if file_format == "gltf" or file_format == "glb":
                             bpy.ops.import_scene.gltf(filepath=main_file_path)
                         elif file_format == "fbx":
@@ -1328,6 +1339,15 @@ class BlendMCPServer:
                                     bpy.context.collection.objects.link(obj)
                         else:
                             return {"error": f"Unsupported model format: {file_format}"}
+
+                        # Pack the model's textures before their folder is deleted. The
+                        # glTF importer does it itself; FBX and .blend keep only paths.
+                        for image in set(bpy.data.images) - images_before:
+                            if image.source == 'FILE' and not image.packed_file:
+                                try:
+                                    image.pack()
+                                except RuntimeError as e:
+                                    print(f"Could not pack {image.name}: {e}")
 
                         # Get the names of imported objects
                         imported_objects = [obj.name for obj in bpy.context.selected_objects]

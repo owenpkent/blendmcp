@@ -457,12 +457,13 @@ def test_temp_files_land_in_the_sandbox_and_not_in_the_system_temp_folder():
         return _json(files) if "api.polyhaven" in call.url else FakeResponse(200, b"hdr")
 
     system = set(os.listdir(tempfile.gettempdir()))
-    with Sandbox(route) as box:
+    with Sandbox(route) as box, mock.patch.object(addon.bpy.data.images, "load") as load:
         result = instance.download_polyhaven_asset("chair", "hdris", "1k", "hdr")
-        made = [p.name for p in box.tmpfiles.iterdir()]
         assert tempfile.gettempdir() == str(box.tmpfiles)
+        assert list(box.tmpfiles.iterdir()) == []  # deleted once the image is packed
+        loaded = [Path(call.args[0]) for call in load.call_args_list]
     assert result.get("success") is True, result
-    assert len(made) == 1 and made[0].endswith(".hdr")
+    assert [p.parent for p in loaded] == [box.tmpfiles] and loaded[0].suffix == ".hdr"
     assert box.escaped == []
     assert not [n for n in set(os.listdir(tempfile.gettempdir())) - system if n.endswith(".hdr")]
     assert not box.root.exists()
